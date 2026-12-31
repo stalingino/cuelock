@@ -104,6 +104,8 @@ fn start(app: AppHandle, state: State<App>, args: Start) -> Result<(), String> {
     if let (Some(o), Some(main)) = (app.get_webview_window("overlay"), app.get_webview_window("main")) {
         place_overlay(&o, &main);
         let _ = o.show();
+        // Only after showing: GTK has no window to apply this to before that.
+        let _ = o.set_ignore_cursor_events(true);
     }
     let current = state.run.clone();
     let handle = app.clone();
@@ -209,9 +211,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            #[cfg(target_os = "macos")]
             if let Some(o) = app.get_webview_window("overlay") {
-                let _ = o.set_ignore_cursor_events(true);
-                #[cfg(target_os = "macos")]
                 float_above_everything(&o);
             }
 

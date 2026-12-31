@@ -66,7 +66,11 @@ impl Capture {
         let (device, config) = open_output()?;
         let failed = Arc::new(AtomicBool::new(false));
         let format = config.sample_format();
-        let sc: cpal::StreamConfig = config.into();
+        let mut sc: cpal::StreamConfig = config.into();
+        if cfg!(target_os = "linux") {
+            // The default is seconds long, which would look like stop and go.
+            sc.buffer_size = cpal::BufferSize::Fixed(sc.sample_rate / 40);
+        }
         let stream = match format {
             SampleFormat::F32 => open::<f32>(&device, sc, tx, &failed),
             SampleFormat::I16 => open::<i16>(&device, sc, tx, &failed),

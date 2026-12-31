@@ -382,10 +382,12 @@ impl Session {
             None => &self.docs[doc].cues,
         };
         let upto = cues.partition_point(|c| c.start <= p);
-        let on: Vec<&str> = cues[upto.saturating_sub(4)..upto]
-            .iter()
-            .filter(|c| p < c.end)
-            .map(|c| c.text.as_str())
+        let near = &cues[upto.saturating_sub(4)..upto];
+        // Lines that overlap for a moment are sloppy timing, not two speakers.
+        let replaced = |i: usize| near[i + 1..].iter().any(|n| near[i].end - n.start < 0.6);
+        let on: Vec<&str> = (0..near.len())
+            .filter(|&i| p < near[i].end && !replaced(i))
+            .map(|i| near[i].text.as_str())
             .collect();
         (!on.is_empty()).then(|| on.join("\n"))
     }

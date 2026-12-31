@@ -447,7 +447,7 @@ fn play(s: &Shared, source: Source) -> Result<()> {
         if chunk.is_empty() {
             // Some devices stop calling back when nothing plays. Stand in for
             // the missing audio so a pause is still seen as one.
-            if last_data.elapsed() > Duration::from_millis(400) {
+            if last_data.elapsed() > Duration::from_millis(1000) {
                 let n = (last_data.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as usize;
                 last_data = Instant::now();
                 feed(s, &vec![0.0; n]);
