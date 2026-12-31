@@ -106,6 +106,9 @@ fn start(app: AppHandle, state: State<App>, args: Start) -> Result<(), String> {
         let _ = o.show();
         // Only after showing: GTK has no window to apply this to before that.
         let _ = o.set_ignore_cursor_events(true);
+        // Showing or moving the window can reset these.
+        #[cfg(target_os = "macos")]
+        float_above_everything(&o);
     }
     let current = state.run.clone();
     let handle = app.clone();
@@ -172,21 +175,32 @@ fn place_overlay(overlay: &WebviewWindow, main: &WebviewWindow) {
     let _ = overlay.set_position(PhysicalPosition::new(m.position().x, y));
 }
 
-/// Float above other apps, including ones in full screen.
+/// Float above other apps, including ones in full screen. macOS only lets a
+/// panel join another app's full-screen space, so turn the window into one.
 #[cfg(target_os = "macos")]
 fn float_above_everything(w: &WebviewWindow) {
-    use objc2::{msg_send, runtime::AnyObject};
-    // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
-    const BEHAVIOR: usize = 1 | (1 << 4) | (1 << 6) | (1 << 8);
-    const SCREEN_SAVER_LEVEL: isize = 1000;
-    if let Ok(ns) = w.ns_window() {
-        let ns = ns as *mut AnyObject;
-        // SAFETY: Tauri returns a live NSWindow, and setup runs on the main thread.
+    let window = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
+        const BEHAVIOR: usize = 1 | (1 << 4) | (1 << 6) | (1 << 8);
+        const NONACTIVATING_PANEL: usize = 1 << 7;
+        const SCREEN_SAVER_LEVEL: isize = 1000;
+        let Ok(ns) = window.ns_window() else { return };
+        // SAFETY: Tauri returns a live NSWindow and this is the main thread.
+        // NSPanel adds no storage of its own that code here relies on, and the
+        // overlay never takes focus, so Tauri's key-window overrides are moot.
         unsafe {
-            let _: () = msg_send![ns, setCollectionBehavior: BEHAVIOR];
+            let ns = ns as *mut AnyObject;
+            // Not `AnyObject::set_class`: it rejects Tauri's larger subclass.
+            objc2::ffi::object_setClass(ns, class!(NSPanel));
+            let _: () = msg_send![ns, setStyleMask: NONACTIVATING_PANEL];
+            let _: () = msg_send![ns, setFloatingPanel: true];
+            let _: () = msg_send![ns, setHidesOnDeactivate: false];
             let _: () = msg_send![ns, setLevel: SCREEN_SAVER_LEVEL];
+            let _: () = msg_send![ns, setCollectionBehavior: BEHAVIOR];
         }
-    }
+    });
 }
 
 fn show_main(app: &AppHandle) {

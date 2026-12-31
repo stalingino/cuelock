@@ -1,15 +1,20 @@
 const { listen } = window.__TAURI__.event;
-const line = document.getElementById("line");
-let size = 34;
-const fit = () => { line.style.fontSize = `${line.classList.contains("live") ? size * 0.8 : size}px`; };
+const look = { size: 34, raise: 8 };
+let now = { text: "", live: false };
 
-listen("subtitle", ({ payload }) => {
-  line.classList.toggle("live", payload.live);
-  line.textContent = payload.text ?? "";
-  fit();
-});
-listen("look", ({ payload }) => {
-  size = payload.size;
-  line.style.marginBottom = `${payload.raise}vh`;
-  fit();
-});
+// A fresh element each time: transparent windows can keep stale pixels when
+// one is resized in place.
+function draw() {
+  document.body.replaceChildren();
+  if (!now.text) return;
+  const line = document.createElement("div");
+  line.id = "line";
+  line.className = now.live ? "live" : "";
+  line.textContent = now.text;
+  line.style.fontSize = `${now.live ? look.size * 0.8 : look.size}px`;
+  line.style.marginBottom = `${look.raise}vh`;
+  document.body.append(line);
+}
+
+listen("subtitle", ({ payload }) => { now = payload; draw(); });
+listen("look", ({ payload }) => { Object.assign(look, payload); draw(); });
