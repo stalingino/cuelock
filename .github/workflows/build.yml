@@ -65,7 +65,9 @@ jobs:
             for t in aarch64-apple-darwin x86_64-apple-darwin; do
               cargo build --release --locked -p cuelock-engine --target $t
             done
-            lipo -create -output target/${{ matrix.target }}/release/cuelock target/*-apple-darwin/release/cuelock
+            mkdir -p target/${{ matrix.target }}/release
+            lipo -create -output target/${{ matrix.target }}/release/cuelock \
+              target/aarch64-apple-darwin/release/cuelock target/x86_64-apple-darwin/release/cuelock
           else
             cargo build --release --locked -p cuelock-engine --target ${{ matrix.target }}
           fi
