@@ -1,6 +1,6 @@
 # Cuelock
 
-Subtitles that follow whatever your computer is playing.
+Subtitles that follow whatever your computer or Android phone is playing.
 
 Tell Cuelock what you are watching. It finds the subtitles, listens to the sound to work out where you are, and floats the right line over the video. Pause, skip, or let the next episode start, and it keeps up. It works with any player, including browsers, because it only needs to hear the audio.
 
@@ -18,6 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/stalingino/cuelock/main/install.sh 
 irm https://raw.githubusercontent.com/stalingino/cuelock/main/install.ps1 | iex
 ```
 
+**Android** (10 or later, 64-bit ARM): open `Cuelock-android-arm64.apk` from [Releases](https://github.com/stalingino/cuelock/releases) on your phone and allow the install. See [Android](#android).
+
 You need no account, API key or audio driver. The speech model (670 MB) downloads once, the first time you press Start. macOS then asks to let Cuelock record system audio; after allowing it, press Stop and Start if nothing happens.
 
 You can also download from [Releases](https://github.com/stalingino/cuelock/releases). The builds are not signed with a paid certificate, so a browser download triggers a warning on macOS (System Settings > Privacy & Security > Open Anyway) and Windows (More info > Run anyway).
@@ -31,6 +33,15 @@ You can also download from [Releases](https://github.com/stalingino/cuelock/rele
 Until then you see live captions in yellow, straight from the speech model. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves Cuelock running in the menu bar or tray; on Linux it quits.
 
 There is also a `cuelock` command-line tool in Releases that prints the subtitles in a terminal.
+
+## Android
+
+Cuelock draws a subtitle box over your other apps. Drag it to move it; tap it for timing, text size and Stop. It asks for permission to display over other apps and to record audio. Pick what it listens to:
+
+- **This phone's audio** works with apps that allow it. Many streaming apps, such as Netflix and Prime Video, block it, and Android gives other apps no way around that. (The phone maker's own live captions can hear them because they are part of the system.) Android shows its screen-sharing prompt for this, but Cuelock only takes the sound.
+- **Microphone** works with anything playing out loud, including blocked apps and a TV across the room.
+
+It uses about 1 GB of memory while running, so older phones may struggle.
 
 ## How it works
 
@@ -60,6 +71,7 @@ This is read speech. Films with shouting, overlap and loud effects will take lon
 
 ## Limits
 
+- With the microphone, a pause is only noticed when expected dialogue goes missing, so a line or two may still appear after you pause.
 - **Languages outside Parakeet's 25, such as Hindi and Tamil, are experimental.** Matching needs subtitles in the spoken language, and those are often missing. Cuelock then translates the speech to English to match English subtitles, which failed to hold sync in testing.
 - When you read a different language than you hear, the two files are lined up by timing. Loosely timed translations can be off by a moment.
 - Stretches without dialogue give it nothing to check. After a skip it waits for the next few lines.
@@ -77,6 +89,7 @@ Needs Rust and Node 22. On Linux, also install the packages listed in `.github/w
 cargo test                      # matching, tracking and simulated playback
 cargo run --release -p cuelock-engine -- "Severance S1E1"
 cd app && npm ci && npx tauri build
+cd android && ./gradlew assembleRelease   # also needs the Android SDK and cargo-ndk
 ```
 
 | Folder | |
@@ -84,6 +97,7 @@ cd app && npm ci && npx tauri build
 | `crates/core` | Matching and tracking. No audio or network, fully testable. |
 | `crates/engine` | Audio capture, speech, subtitle lookup, command-line tool. |
 | `app` | Desktop app (Tauri). |
+| `android`, `crates/android` | Android app (Kotlin) and its bindings to the engine. |
 
 Pushing a tag like `v0.1.0` builds every platform and publishes a release.
 

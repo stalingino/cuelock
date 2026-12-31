@@ -137,11 +137,13 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Status.watcher = ::draw
+        Status.screenOpen = true
         main.post(tick)
     }
 
     override fun onStop() {
         Status.watcher = null
+        Status.screenOpen = false
         main.removeCallbacks(tick)
         super.onStop()
     }

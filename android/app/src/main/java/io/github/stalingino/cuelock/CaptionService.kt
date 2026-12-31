@@ -61,6 +61,7 @@ class CaptionService : Service() {
         val audio = record(intent)
         Status.begin()
         box = CaptionBox(this, nudge = { if (handle == 0L) 0.0 else Native.nudge(handle, it) }, close = { finish(null) })
+        Status.onScreen = { box?.refresh() }
         lateinit var mine: Native.Listener
         mine = Native.Listener { json -> main.post { if (current === mine) onUpdate(JSONObject(json)) } }
         current = mine
@@ -157,6 +158,7 @@ class CaptionService : Service() {
         val p = projection
         projection = null
         p?.stop()
+        Status.onScreen = null
         box?.remove()
         handle = 0
         pump = null

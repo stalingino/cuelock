@@ -27,6 +27,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
     private var size = prefs.getFloat("size", 20f)
     private var height = prefs.getFloat("height", 0.74f)
     private var text = ""
+    private var dragging = false
 
     private val params = WindowManager.LayoutParams(
         0, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -45,6 +46,8 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
         view.visibility = View.GONE
         windows.addView(view, params)
         view.setOnTouchListener(Drag())
+        // Growing by a line or by the controls must not push it off the screen.
+        view.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> view.post { keepOnScreen(bottom - top) } }
         val offset: TextView = view.findViewById(R.id.offset)
         fun shift(by: Double) {
             offset.text = String.format("%+.1f s", nudge(by))
@@ -68,9 +71,10 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
         refresh()
     }
 
-    private fun refresh() {
+    fun refresh() {
         line.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
-        view.visibility = if (text.isEmpty() && controls.visibility != View.VISIBLE) View.GONE else View.VISIBLE
+        val empty = text.isEmpty() && controls.visibility != View.VISIBLE
+        view.visibility = if (empty || Status.screenOpen) View.GONE else View.VISIBLE
     }
 
     private fun resize(by: Float) {
@@ -86,6 +90,15 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
         params.x = 0
         params.y = (metrics.heightPixels * height).toInt()
         if (view.isAttachedToWindow) windows.updateViewLayout(view, params)
+    }
+
+    private fun keepOnScreen(tall: Int) {
+        val wanted = (metrics.heightPixels * height).toInt()
+        val y = wanted.coerceAtMost((metrics.heightPixels - tall).coerceAtLeast(0))
+        if (!dragging && y != params.y && view.isAttachedToWindow) {
+            params.y = y
+            windows.updateViewLayout(view, params)
+        }
     }
 
     fun remove() = windows.removeViewImmediate(view)
@@ -112,13 +125,16 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
                     val dy = e.rawY - downY
                     if (moved || abs(dx) > slop || abs(dy) > slop) {
                         moved = true
+                        dragging = true
                         val room = (metrics.widthPixels - params.width) / 2
                         params.x = (fromX + dx.toInt()).coerceIn(-room, room)
                         params.y = (fromY + dy.toInt()).coerceIn(0, (metrics.heightPixels - v.height).coerceAtLeast(0))
                         windows.updateViewLayout(view, params)
                     }
                 }
+                MotionEvent.ACTION_CANCEL -> dragging = false
                 MotionEvent.ACTION_UP -> if (moved) {
+                    dragging = false
                     height = params.y / metrics.heightPixels.toFloat()
                     prefs.edit().putFloat("height", height).apply()
                 } else {

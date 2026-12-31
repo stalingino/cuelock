@@ -15,6 +15,14 @@ object Status {
     private var since = 0L
     var watcher: (() -> Unit)? = null
 
+    /** Whether our own screen is in front, where the box would only be in the way. */
+    var screenOpen = false
+        set(value) {
+            field = value
+            onScreen?.invoke()
+        }
+    var onScreen: (() -> Unit)? = null
+
     fun begin() {
         running = true
         state = null

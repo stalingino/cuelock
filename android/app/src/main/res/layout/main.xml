@@ -41,6 +41,7 @@
 
     <LinearLayout android:id="@+id/running" android:layout_width="match_parent" android:layout_height="match_parent"
         android:orientation="vertical" android:padding="20dp" android:visibility="gone">
+        <TextView style="@style/Label" android:text="Open your video now. Drag the subtitle box to move it, or tap it for timing and size." />
         <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
         <TextView android:id="@+id/state" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite" android:textColor="@color/ink" android:textSize="30sp" android:textStyle="bold" />
@@ -49,8 +50,7 @@
             android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
             android:max="1000" android:visibility="gone" />
         <TextView android:id="@+id/notice" style="@style/Label" android:layout_marginTop="16dp" android:visibility="gone" />
-        <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
-        <TextView style="@style/Label" android:text="Open your video now. Drag the subtitle box to move it, or tap it for timing and size." />
+        <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="2" />
         <Button android:id="@+id/stop" style="@style/Primary" android:layout_marginTop="16dp" android:text="Stop" />
     </LinearLayout>
 </FrameLayout>
