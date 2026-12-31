@@ -272,6 +272,15 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
 
     let translate = lib.translate.unwrap_or(false);
     let task = || if translate { Task::Translate } else { Task::Transcribe };
+    if translate {
+        s.session().cautious = true;
+        s.tell(Update::Notice {
+            text: format!(
+                "No {0} subtitles exist for this, so {0} speech is translated to find its place. This is slower and may not sync.",
+                req.spoken.name
+            ),
+        });
+    }
     let model = asr::model_for(req.spoken, &task());
     if !model.is_installed() {
         s.tell(Update::Downloading {

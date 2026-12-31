@@ -25,6 +25,7 @@ fn main() {
     let dir = asr::model_for(lang, &task()).install(&mut |_, _| true).unwrap();
     let rec = Recognizer::load(&dir, lang, task()).unwrap();
     let mut s = Session::new();
+    s.cautious = a[1] == "translate";
     for f in a[3].split(',') {
         let (name, ep, cues) = subtitles::read_file(f.as_ref()).unwrap();
         let g = s.add_group(name, ep);

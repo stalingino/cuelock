@@ -79,6 +79,9 @@ pub struct Session {
     last_window: f64,
     /// User adjustment in seconds; positive shows subtitles earlier.
     pub nudge: f64,
+    /// Demand more evidence, for machine-translated speech whose stock phrases
+    /// can resemble the wrong scene.
+    pub cautious: bool,
 }
 
 impl Session {
@@ -241,7 +244,7 @@ impl Session {
             return ev;
         }
 
-        let mut rates = SPEEDS.to_vec();
+        let mut rates = if self.cautious { vec![1.0] } else { SPEEDS.to_vec() };
         if let Some(c) = &self.clock {
             rates.retain(|r| (r - c.rate).abs() > 0.02);
             rates.insert(0, c.rate);
@@ -252,8 +255,17 @@ impl Session {
             .and_then(|c| self.next_group(self.docs[c.doc].group));
         let found = self.index.find(&heard, &rates, None, next);
         if let Some(m) = found {
-            let strong = m.matched >= 5 && m.coverage >= 0.38 && m.margin >= 1.45;
-            let fair = m.matched >= 4 && m.coverage >= 0.25 && m.margin >= 1.15;
+            let (strong, fair) = if self.cautious {
+                (
+                    m.matched >= 8 && m.coverage >= 0.4 && m.margin >= 1.6,
+                    m.matched >= 5 && m.coverage >= 0.25 && m.margin >= 1.3,
+                )
+            } else {
+                (
+                    m.matched >= 5 && m.coverage >= 0.38 && m.margin >= 1.45,
+                    m.matched >= 4 && m.coverage >= 0.25 && m.margin >= 1.15,
+                )
+            };
             let group = self.docs[m.doc].group;
             // Two fair matches agreeing on separate stretches of audio.
             let agrees = fair
