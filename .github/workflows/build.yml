@@ -157,5 +157,7 @@ jobs:
           (cd out && sha256sum * > SHA256SUMS)
           # The release may already exist if the tag was made on GitHub's website.
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --title "Cuelock $GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" --title "Cuelock $GITHUB_REF_NAME" --generate-notes --prerelease
           gh release upload "$GITHUB_REF_NAME" out/* --clobber
+          # Publish as a pre-release; it becomes the latest once the files are there.
+          gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest
