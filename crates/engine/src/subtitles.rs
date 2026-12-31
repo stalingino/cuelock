@@ -1,0 +1,171 @@
+//! Finds titles, episode lists and subtitle files. No account or key needed:
+//! it uses the public Stremio add-ons for Cinemeta and OpenSubtitles.
+
+use crate::{language::Language, models::data_dir, net};
+use anyhow::{bail, Result};
+use cuelock_core::{srt, Cue, Episode, Query};
+use serde::{Deserialize, Serialize};
+use std::{fs, path::Path};
+
+const META: &str = "https://v3-cinemeta.strem.io";
+const SUBS: &str = "https://opensubtitles-v3.strem.io";
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Title {
+    pub id: String,
+    pub name: String,
+    pub year: String,
+    pub series: bool,
+}
+
+pub fn search(q: &Query) -> Result<Vec<Title>> {
+    if q.title.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut kinds = vec!["series", "movie"];
+    if q.season.is_some() {
+        kinds.pop();
+    }
+    let mut found = Vec::new();
+    let mut error = None;
+    for kind in &kinds {
+        let url = format!("{META}/catalog/{kind}/top/search={}.json", net::encode(&q.title));
+        match net::get_json(&url) {
+            Ok(v) => found.extend(
+                v["metas"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .filter_map(|(rank, m)| {
+                        Some((
+                            rank,
+                            Title {
+                                id: m["id"].as_str().filter(|i| i.starts_with("tt"))?.into(),
+                                name: m["name"].as_str()?.into(),
+                                year: m["releaseInfo"].as_str().unwrap_or("").into(),
+                                series: *kind == "series",
+                            },
+                        ))
+                    }),
+            ),
+            Err(e) => error = Some(e),
+        }
+    }
+    if let (true, Some(e)) = (found.is_empty(), error) {
+        return Err(e);
+    }
+    let want = cuelock_core::text::words(&q.title);
+    let year = q.year.map(|y| y.to_string());
+    found.sort_by_key(|(rank, t)| {
+        let exact = cuelock_core::text::words(&t.name) == want;
+        let year_ok = year.as_ref().is_none_or(|y| t.year.starts_with(y.as_str()));
+        (!year_ok, !exact, *rank)
+    });
+    Ok(found.into_iter().map(|f| f.1).take(12).collect())
+}
+
+/// Every numbered episode, in order. Specials are left out.
+pub fn episodes(t: &Title) -> Result<Vec<Episode>> {
+    let v = net::get_json(&format!("{META}/meta/series/{}.json", t.id))?;
+    let mut out: Vec<Episode> = v["meta"]["videos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(Episode {
+                season: e["season"].as_u64()? as u32,
+                number: e["episode"].as_u64().or(e["number"].as_u64())? as u32,
+            })
+        })
+        .filter(|e| e.season > 0)
+        .collect();
+    out.sort();
+    out.dedup();
+    if out.is_empty() {
+        bail!("no episode list found for {}", t.name);
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+pub struct Files {
+    /// In the spoken language, for matching. Several releases of the same thing.
+    pub spoken: Vec<Vec<Cue>>,
+    /// In English, when nothing exists in the spoken language.
+    pub english: Vec<Vec<Cue>>,
+    /// In the language to show, if different from the spoken one.
+    pub show: Option<Vec<Cue>>,
+}
+
+pub fn fetch(t: &Title, ep: Option<Episode>, spoken: &Language, show: &Language) -> Result<Files> {
+    let path = match ep {
+        Some(e) => format!("series/{}:{}:{}", t.id, e.season, e.number),
+        None => format!("movie/{}", t.id),
+    };
+    let v = net::get_json(&format!("{SUBS}/subtitles/{path}.json"))?;
+    let all: Vec<&serde_json::Value> = v["subtitles"].as_array().into_iter().flatten().collect();
+    let load = |lang: &Language, limit: usize| -> Vec<Vec<Cue>> {
+        all.iter()
+            .filter(|s| s["lang"].as_str().is_some_and(|c| lang.subs.contains(&c)))
+            .filter_map(|s| {
+                let cues = download(s["id"].as_str()?, s["url"].as_str()?).ok()?;
+                // Skip trailers, "forced" files and credits-only uploads.
+                (cues.len() >= 40).then_some(cues)
+            })
+            .take(limit)
+            .collect()
+    };
+    let mut files = Files {
+        spoken: load(spoken, 3),
+        ..Default::default()
+    };
+    if files.spoken.is_empty() && spoken.code != "en" {
+        files.english = load(crate::language::find("en").unwrap(), 3);
+    }
+    let matched_in = if files.spoken.is_empty() { "en" } else { spoken.code };
+    if show.code != matched_in {
+        files.show = load(show, 1).pop();
+    }
+    Ok(files)
+}
+
+fn download(id: &str, url: &str) -> Result<Vec<Cue>> {
+    let dir = data_dir().join("subtitles");
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let cached = dir.join(format!("{safe}.srt"));
+    if let Ok(s) = fs::read_to_string(&cached) {
+        return Ok(srt::parse(&s));
+    }
+    if !url.starts_with("https://") {
+        bail!("refusing a non-https subtitle link");
+    }
+    let s = net::get_text(url)?;
+    let cues = srt::parse(&s);
+    if !cues.is_empty() {
+        fs::create_dir_all(&dir)?;
+        fs::write(&cached, &s)?;
+    }
+    Ok(cues)
+}
+
+/// A subtitle file from disk, with the episode if its name says so.
+pub fn read_file(path: &Path) -> Result<(String, Option<Episode>, Vec<Cue>)> {
+    let bytes = fs::read(path)?;
+    // Older files are often Windows-1252 rather than UTF-8.
+    let s = String::from_utf8(bytes).unwrap_or_else(|e| e.as_bytes().iter().map(|b| *b as char).collect());
+    let cues = srt::parse(&s);
+    if cues.is_empty() {
+        bail!("{} has no subtitles in it", path.display());
+    }
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let q = Query::parse(&format!("x {}", name.replace(['.', '_', '-', '[', ']'], " ")));
+    let ep = q
+        .season
+        .zip(q.episode)
+        .map(|(season, number)| Episode { season, number });
+    Ok((name, ep, cues))
+}

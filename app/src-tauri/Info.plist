@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Cuelock listens to what is playing to keep subtitles in sync. Audio is processed on this Mac and never saved or sent anywhere.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Cuelock does not use the microphone. macOS can ask this because system audio arrives through an input device.</string>
+</dict>
+</plist>

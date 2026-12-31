@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cuelock subtitles</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body { display: flex; align-items: flex-end; justify-content: center; padding: 0 6vw; box-sizing: border-box; }
+    #line {
+      font: 600 34px/1.3 "Avenir Next", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
+      color: #fff; text-align: center; white-space: pre-line; max-width: 42em;
+      margin-bottom: 8vh; padding: .12em .5em; border-radius: .25em;
+      background: rgb(0 0 0 / .62); text-shadow: 0 0 .12em #000, 0 .04em .08em #000;
+    }
+    #line:empty { visibility: hidden; }
+    /* Rough speech recognition, not the real subtitle yet. */
+    #line.live { font-weight: 400; font-size: .8em; color: #f7dc8a; }
+  </style>
+</head>
+<body><div id="line"></div><script src="overlay.js"></script></body>
+</html>

@@ -1,0 +1,25 @@
+[package]
+name = "cuelock-engine"
+description = "Audio capture, speech recognition and subtitle lookup for cuelock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "cuelock"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+cpal = "0.18"
+cuelock-core = { path = "../core" }
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sherpa-onnx = "2.0.4"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "json", "platform-verifier"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", features = ["pulseaudio"] }

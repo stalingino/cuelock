@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-15, target: aarch64-apple-darwin, bundles: "app,dmg" }
+          - { name: macos-x64, os: macos-15, target: x86_64-apple-darwin, bundles: "app,dmg" }
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, bundles: nsis }
+          - { name: linux-x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: "deb,appimage" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev patchelf
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        if: matrix.name != 'macos-x64'
+        run: cargo test --locked -p cuelock-core -p cuelock-engine --target ${{ matrix.target }}
+      - name: Bundle
+        working-directory: app
+        run: |
+          npm ci
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
+      - name: Command-line tool
+        run: cargo build --release --locked -p cuelock-engine --target ${{ matrix.target }}
+      - name: Collect
+        run: |
+          mkdir out
+          T=target/${{ matrix.target }}/release
+          B=$T/bundle
+          N=${{ matrix.name }}
+          case "$RUNNER_OS" in
+            macOS)
+              codesign --verify --deep --strict "$B/macos/Cuelock.app"
+              tar -czf "out/Cuelock-$N.tar.gz" -C "$B/macos" Cuelock.app
+              cp "$B"/dmg/*.dmg "out/Cuelock-$N.dmg"
+              tar -czf "out/cuelock-cli-$N.tar.gz" -C $T cuelock ;;
+            Windows)
+              cp "$B"/nsis/*-setup.exe "out/Cuelock-$N-setup.exe"
+              cp $T/cuelock.exe "out/cuelock-cli-$N.exe" ;;
+            Linux)
+              cp "$B"/deb/*.deb "out/Cuelock-$N.deb"
+              cp "$B"/appimage/*.AppImage "out/Cuelock-$N.AppImage"
+              tar -czf "out/cuelock-cli-$N.tar.gz" -C $T cuelock ;;
+          esac
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd out && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" out/* --title "Cuelock $GITHUB_REF_NAME" --generate-notes

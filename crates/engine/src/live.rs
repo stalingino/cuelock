@@ -1,0 +1,528 @@
+//! Runs everything: listens, recognises, matches, fetches the next episodes
+//! and reports what to show.
+
+use crate::{
+    asr::{self, Recognizer, Task},
+    capture::Capture,
+    language::Language,
+    subtitles::{self, Title},
+};
+use anyhow::{bail, Context, Result};
+use cuelock_core::{Episode, Event, Session, SAMPLE_RATE};
+use serde::Serialize;
+use sherpa_onnx::LinearResampler;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
+        Arc, Mutex, MutexGuard,
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+pub struct Request {
+    pub title: Option<Title>,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+    pub files: Vec<PathBuf>,
+    pub spoken: &'static Language,
+    pub show: &'static Language,
+    /// Show raw speech recognition while no subtitle matches.
+    pub captions: bool,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Update {
+    Downloading {
+        done: u64,
+        total: u64,
+    },
+    /// Getting ready; `detail` says with what.
+    Preparing {
+        detail: String,
+    },
+    Listening {
+        episodes: usize,
+    },
+    Synced {
+        label: String,
+        position: f64,
+        speed: f64,
+    },
+    Paused,
+    /// No sound is arriving at all.
+    NoAudio,
+    Subtitle {
+        text: Option<String>,
+        live: bool,
+    },
+    Notice {
+        text: String,
+    },
+    Stopped {
+        error: Option<String>,
+    },
+}
+
+type Report = Arc<dyn Fn(Update) + Send + Sync>;
+
+struct Shared {
+    session: Mutex<Session>,
+    stop: AtomicBool,
+    caption: Mutex<Option<(Instant, String)>>,
+    report: Report,
+}
+
+impl Shared {
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+    fn tell(&self, u: Update) {
+        (self.report)(u)
+    }
+}
+
+pub struct Live {
+    shared: Arc<Shared>,
+    main: Option<JoinHandle<()>>,
+}
+
+/// Where the sound comes from: the system, or a recording for testing.
+pub enum Source {
+    System,
+    Recording { samples: Vec<f32> },
+}
+
+impl Live {
+    pub fn start(req: Request, source: Source, report: impl Fn(Update) + Send + Sync + 'static) -> Live {
+        let shared = Arc::new(Shared {
+            session: Mutex::new(Session::new()),
+            stop: AtomicBool::new(false),
+            caption: Mutex::new(None),
+            report: Arc::new(report),
+        });
+        let s = shared.clone();
+        let main = thread::spawn(move || {
+            let error = run(&s, req, source)
+                .err()
+                .filter(|_| !s.stopping())
+                .map(|e| format!("{e:#}"));
+            s.stop.store(true, Ordering::Relaxed);
+            s.tell(Update::Subtitle {
+                text: None,
+                live: false,
+            });
+            s.tell(Update::Stopped { error });
+        });
+        Live {
+            shared,
+            main: Some(main),
+        }
+    }
+
+    /// Shift subtitles; positive shows them earlier. Returns the new total.
+    pub fn nudge(&self, seconds: f64) -> f64 {
+        let mut s = self.shared.session();
+        s.nudge = ((s.nudge + seconds) * 10.0).round() / 10.0;
+        s.nudge
+    }
+
+    pub fn wait(mut self) {
+        if let Some(h) = self.main.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.main.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+/// Loads episodes into the session, a few at a time, as they become relevant.
+struct Library {
+    title: Option<Title>,
+    spoken: &'static Language,
+    show: &'static Language,
+    all: Vec<Episode>,
+    tried: HashSet<Option<Episode>>,
+    loaded: usize,
+    /// Set by the first files found; the recogniser is loaded to suit.
+    translate: Option<bool>,
+    warned: bool,
+}
+
+impl Library {
+    fn load(&mut self, s: &Shared, ep: Option<Episode>) -> Result<bool> {
+        let Some(t) = self.title.clone() else { return Ok(false) };
+        if !self.tried.insert(ep) {
+            return Ok(false);
+        }
+        let label = ep.map_or(t.name.clone(), |e| format!("{} {e}", t.name));
+        s.tell(Update::Preparing {
+            detail: format!("Finding subtitles for {label}"),
+        });
+        let files = subtitles::fetch(&t, ep, self.spoken, self.show).inspect_err(|_| {
+            self.tried.remove(&ep); // Allow a retry after a network error.
+        })?;
+        let translate = files.spoken.is_empty();
+        let cues = if translate { files.english } else { files.spoken };
+        if cues.is_empty() || self.translate.is_some_and(|t| t != translate) {
+            return Ok(false);
+        }
+        self.translate = Some(translate);
+        let matched_in = if translate { "en" } else { self.spoken.code };
+        if self.show.code != matched_in && files.show.is_none() && !std::mem::replace(&mut self.warned, true) {
+            let name = if translate { "English" } else { self.spoken.name };
+            s.tell(Update::Notice {
+                text: format!("No {} subtitles for {label}, showing {name} instead", self.show.name),
+            });
+        }
+        let mut session = s.session();
+        let g = session.add_group(label, ep);
+        for c in cues {
+            session.add_file(g, c);
+        }
+        if let Some(c) = files.show {
+            session.set_display(g, c);
+        }
+        self.loaded += 1;
+        Ok(true)
+    }
+
+    fn after(&self, ep: Episode, n: usize) -> Vec<Episode> {
+        self.all.iter().filter(|e| **e > ep).take(n).copied().collect()
+    }
+}
+
+fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
+    let mut lib = Library {
+        title: req.title.clone(),
+        spoken: req.spoken,
+        show: req.show,
+        all: Vec::new(),
+        tried: HashSet::new(),
+        loaded: 0,
+        translate: None,
+        warned: false,
+    };
+
+    let mut groups: BTreeMap<(Option<Episode>, String), usize> = BTreeMap::new();
+    for f in &req.files {
+        let (name, ep, cues) = subtitles::read_file(f)?;
+        let key = (ep, if ep.is_some() { String::new() } else { name.clone() });
+        let mut session = s.session();
+        let g = *groups.entry(key).or_insert_with(|| session.add_group(name, ep));
+        session.add_file(g, cues);
+        lib.loaded += 1;
+    }
+
+    // What to load now, and what to work through in the background.
+    let mut queue: Vec<Option<Episode>> = Vec::new();
+    if let Some(t) = &req.title {
+        if t.series {
+            lib.all = subtitles::episodes(t)?;
+            let wanted: Vec<Episode> = lib
+                .all
+                .iter()
+                .copied()
+                .filter(|e| req.season.is_none_or(|x| x == e.season))
+                .collect();
+            match req
+                .season
+                .zip(req.episode)
+                .map(|(season, number)| Episode { season, number })
+            {
+                Some(e) => {
+                    queue.push(Some(e));
+                    queue.extend(lib.after(e, 1).into_iter().map(Some));
+                }
+                None => queue.extend(wanted.into_iter().map(Some)),
+            }
+        } else {
+            queue.push(None);
+        }
+        queue.reverse();
+        while lib.loaded == 0 {
+            if s.stopping() {
+                return Ok(());
+            }
+            match queue.pop() {
+                Some(ep) => {
+                    lib.load(s, ep)?;
+                }
+                None => bail!("no subtitles found for {} in {} or English", t.name, req.spoken.name),
+            }
+        }
+    }
+    if lib.loaded == 0 {
+        bail!("choose a title or a subtitle file");
+    }
+
+    let translate = lib.translate.unwrap_or(false);
+    let task = || if translate { Task::Translate } else { Task::Transcribe };
+    let model = asr::model_for(req.spoken, &task());
+    if !model.is_installed() {
+        s.tell(Update::Downloading {
+            done: 0,
+            total: model.bytes(),
+        });
+    }
+    let mut told = Instant::now();
+    let dir = model.install(&mut |done, total| {
+        if told.elapsed() > Duration::from_millis(200) {
+            told = Instant::now();
+            s.tell(Update::Downloading { done, total });
+        }
+        !s.stopping()
+    })?;
+    s.tell(Update::Preparing {
+        detail: "Loading the speech model".into(),
+    });
+    let recognizer = Recognizer::load(&dir, req.spoken, task())?;
+
+    let captions = req.captions;
+    let (want_tx, want_rx) = mpsc::channel::<Vec<Episode>>();
+    let listener = {
+        let s = s.clone();
+        let next = lib.all.clone();
+        thread::spawn(move || listen(&s, &recognizer, captions, &next, &want_tx))
+    };
+    let librarian = {
+        let s = s.clone();
+        let near = req.season.zip(req.episode);
+        thread::spawn(move || stock(&s, lib, queue, near, &want_rx))
+    };
+    let result = play(s, source);
+    s.stop.store(true, Ordering::Relaxed);
+    let _ = listener.join();
+    let _ = librarian.join();
+    result
+}
+
+/// Fetch wanted episodes first, then the rest of the queue politely.
+fn stock(
+    s: &Shared,
+    mut lib: Library,
+    mut queue: Vec<Option<Episode>>,
+    near: Option<(u32, u32)>,
+    want: &Receiver<Vec<Episode>>,
+) {
+    let started = Instant::now();
+    let mut widened = near.is_none();
+    while !s.stopping() {
+        match want.recv_timeout(Duration::from_millis(400)) {
+            Ok(eps) => queue.extend(eps.into_iter().rev().map(Some)),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        // The episode number may have been wrong: try the rest of the season.
+        if !widened && started.elapsed() > Duration::from_secs(45) {
+            widened = true;
+            if s.session().current_group().is_none() {
+                let season = near.map(|n| n.0);
+                queue.extend(
+                    lib.all
+                        .iter()
+                        .rev()
+                        .filter(|e| Some(e.season) == season)
+                        .copied()
+                        .map(Some),
+                );
+            }
+        }
+        // Once synced, only the upcoming episodes matter.
+        if s.session().current_group().is_some() && queue.len() > 2 {
+            queue.drain(..queue.len() - 2);
+        }
+        if let Some(ep) = queue.pop() {
+            if let Err(e) = lib.load(s, ep) {
+                s.tell(Update::Notice { text: format!("{e:#}") });
+                thread::sleep(Duration::from_secs(3));
+                queue.push(ep);
+            }
+            announce(s);
+        }
+    }
+}
+
+fn announce(s: &Shared) {
+    let session = s.session();
+    let update = match (session.is_paused(), session.current_group()) {
+        (true, Some(_)) => Update::Paused,
+        (_, Some(g)) => Update::Synced {
+            label: session.label(g).to_string(),
+            position: session.position().unwrap_or(0.0),
+            speed: session.rate().unwrap_or(1.0),
+        },
+        _ => Update::Listening {
+            episodes: session.group_count(),
+        },
+    };
+    drop(session);
+    s.tell(update);
+}
+
+fn listen(s: &Shared, recognizer: &Recognizer, captions: bool, all: &[Episode], want: &mpsc::Sender<Vec<Episode>>) {
+    while !s.stopping() {
+        let window = s.session().next_window();
+        let Some(w) = window else {
+            thread::sleep(Duration::from_millis(60));
+            continue;
+        };
+        let words = recognizer.words(&w.samples);
+        let mut session = s.session();
+        let events = session.heard(&w, &words);
+        let group = session.current_group();
+        let ep = group.and_then(|g| session.episode(g));
+        drop(session);
+        if captions && group.is_none() {
+            // The last few seconds, about two lines' worth.
+            let from = words.len().saturating_sub(14);
+            let text = words[from..].iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" ");
+            *s.caption.lock().unwrap() = (!text.is_empty()).then(|| (Instant::now(), text));
+        }
+        if events.iter().any(|e| matches!(e, Event::Locked { .. })) {
+            if let Some(e) = ep {
+                let _ = want.send(all.iter().filter(|x| **x > e).take(2).copied().collect());
+            }
+        }
+        if !events.is_empty() {
+            announce(s);
+        }
+    }
+}
+
+/// Pump audio into the session in real time and publish subtitle changes.
+fn play(s: &Shared, source: Source) -> Result<()> {
+    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let mut capture = None;
+    let mut recording = None;
+    match source {
+        Source::System => capture = Some(Capture::start(tx.clone())?),
+        Source::Recording { samples } => recording = Some((samples, 0usize)),
+    }
+    let rate = capture.as_ref().map_or(SAMPLE_RATE as u32, |c| c.sample_rate);
+    let mut resampler = resampler(rate)?;
+    announce(s);
+
+    let begin = Instant::now();
+    let mut last_sound = Instant::now();
+    let mut last_data = Instant::now();
+    let mut last_check = Instant::now();
+    let mut heard_any = false;
+    let mut warned = false;
+    let mut shown = Update::Subtitle {
+        text: None,
+        live: false,
+    };
+    while !s.stopping() {
+        let mut chunk = match &mut recording {
+            Some((all, at)) => {
+                thread::sleep(Duration::from_millis(30));
+                let upto = ((begin.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as usize).min(all.len());
+                let c = all[*at..upto].to_vec();
+                *at = upto;
+                if upto == all.len() {
+                    return Ok(());
+                }
+                c
+            }
+            None => rx.recv_timeout(Duration::from_millis(40)).unwrap_or_default(),
+        };
+        while let Ok(more) = rx.try_recv() {
+            chunk.extend(more);
+        }
+        if chunk.is_empty() {
+            // Some devices stop calling back when nothing plays. Stand in for
+            // the missing audio so a pause is still seen as one.
+            if last_data.elapsed() > Duration::from_millis(400) {
+                let n = (last_data.elapsed().as_secs_f64() * SAMPLE_RATE as f64) as usize;
+                last_data = Instant::now();
+                feed(s, &vec![0.0; n]);
+            }
+        } else {
+            last_data = Instant::now();
+            if chunk.iter().any(|x| x.abs() > 1e-4) {
+                last_sound = Instant::now();
+                heard_any = true;
+                if std::mem::take(&mut warned) {
+                    announce(s);
+                }
+            }
+            let out = match &resampler {
+                Some(r) => r.resample(&chunk, false),
+                None => chunk,
+            };
+            feed(s, &out);
+        }
+        if !warned && !heard_any && last_sound.elapsed() > Duration::from_secs(8) {
+            warned = true;
+            s.tell(Update::NoAudio);
+        }
+        if last_check.elapsed() > Duration::from_secs(2) {
+            last_check = Instant::now();
+            if capture.as_ref().is_some_and(Capture::is_stale) {
+                drop(capture.take());
+                let c = Capture::start(tx.clone()).context("the audio output changed")?;
+                resampler = self::resampler(c.sample_rate)?;
+                capture = Some(c);
+            }
+        }
+
+        // Aim slightly ahead: the window takes a frame or two to redraw.
+        let now = {
+            let mut session = s.session();
+            let paused = session.is_paused();
+            match session.current_group() {
+                Some(_) => Update::Subtitle {
+                    text: session.subtitle(0.05),
+                    live: false,
+                },
+                None => {
+                    let c = s.caption.lock().unwrap();
+                    let text = c
+                        .as_ref()
+                        .filter(|c| !paused && c.0.elapsed() < Duration::from_secs(4))
+                        .map(|c| c.1.clone());
+                    Update::Subtitle {
+                        live: text.is_some(),
+                        text,
+                    }
+                }
+            }
+        };
+        if now != shown {
+            s.tell(now.clone());
+            shown = now;
+        }
+    }
+    Ok(())
+}
+
+fn feed(s: &Shared, samples: &[f32]) {
+    let events = s.session().push_audio(samples);
+    if !events.is_empty() {
+        announce(s);
+    }
+}
+
+fn resampler(rate: u32) -> Result<Option<LinearResampler>> {
+    if rate as usize == SAMPLE_RATE {
+        return Ok(None);
+    }
+    LinearResampler::create(rate as i32, SAMPLE_RATE as i32)
+        .map(Some)
+        .context("cannot convert the audio format")
+}

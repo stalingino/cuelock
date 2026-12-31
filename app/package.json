@@ -1,0 +1,7 @@
+{
+  "name": "cuelock-app",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "tauri": "tauri" },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

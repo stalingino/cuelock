@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cuelock</title>
+  <link rel="stylesheet" href="main.css">
+</head>
+<body>
+  <main id="setup">
+    <label class="question" for="query">What are you watching?</label>
+    <input id="query" type="text" placeholder="Severance S2E3, or just Severance" autocomplete="off" spellcheck="false" autofocus>
+    <p id="hint" class="hint">Leave out the episode and Cuelock works out which one is playing.</p>
+    <ul id="results" aria-label="Matching titles"></ul>
+    <button id="files" class="quiet" type="button">Use my own subtitle files</button>
+
+    <div class="choices">
+      <label>Spoken language <select id="spoken"></select></label>
+      <label>Subtitles in <select id="show"></select></label>
+      <label class="check"><input id="captions" type="checkbox" checked> Show live captions until a subtitle matches</label>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <button id="start" class="primary" type="button" disabled>Start</button>
+  </main>
+
+  <main id="running" hidden>
+    <div class="now" aria-live="polite">
+      <h1 id="state">Starting</h1>
+      <p id="detail"></p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </div>
+    <p id="notice" class="hint" hidden></p>
+    <div class="choices">
+      <div class="row">
+        <span>Timing <output id="offset">0.0 s</output></span>
+        <span class="pair">
+          <button id="later" type="button">Later</button>
+          <button id="earlier" type="button">Earlier</button>
+        </span>
+      </div>
+      <label class="row">Text size <input id="size" type="range" min="18" max="64" step="1"></label>
+      <label class="row">Height on screen <input id="raise" type="range" min="2" max="70" step="1"></label>
+    </div>
+    <button id="stop" class="primary" type="button">Stop</button>
+  </main>
+  <script src="main.js"></script>
+</body>
+</html>
