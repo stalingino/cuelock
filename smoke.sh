@@ -1,4 +1,5 @@
 set -x
+adb shell wm size
 A=io.github.stalingino.cuelock
 tap(){ for i in 1 2 3 4 5 6; do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb pull -q /sdcard/u.xml u.xml >/dev/null; XY=$(python3 - "$1" <<'P'
 import re,sys
@@ -14,8 +15,8 @@ adb shell pm grant $A android.permission.RECORD_AUDIO; adb shell pm grant $A and
 adb shell appops set $A SYSTEM_ALERT_WINDOW allow; adb shell appops set $A PROJECT_MEDIA allow
 adb logcat -c; (adb logcat -v time > shots/log.txt &)
 adb shell am start -n $A/.MainActivity; sleep 6; shot 1-setup
-tap Start; sleep 4; shot 2-start; tap Download; sleep 2; shot 2b
-for i in $(seq 90); do grep -q "No sound" shots/log.txt && break; sleep 5; done; shot 3-nothing-playing
+adb shell input tap 540 400; sleep 2; adb shell input text 'bleach%ss01e119'; sleep 9; shot 1b-typed; adb shell input keyevent 111; sleep 2; tap Start; sleep 4; shot 2-start; tap Download; sleep 2; shot 2b
+for i in $(seq 60); do grep -q "No sound" shots/log.txt && break; sleep 5; done; shot 3-nothing-playing
 adb shell am start -n test.player/.Main --ez block true; sleep 25; shot 4-blocked-over
 adb shell am start -n $A/.MainActivity; sleep 3; shot 5-blocked
 tap "Use the microphone"; sleep 25; shot 6-microphone; adb shell dumpsys activity services $A | grep -i "foreground\|type" | head
