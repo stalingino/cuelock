@@ -13,7 +13,8 @@
       background: rgb(0 0 0 / .62); text-shadow: 0 0 .12em #000, 0 .04em .08em #000;
     }
     /* Rough speech recognition, not the real subtitle yet. */
-    #line.live { font-weight: 400; color: #f7dc8a; }
+    /* Left-aligned, so a growing line does not slide about. */
+    #line.live { font-weight: 400; color: #f7dc8a; text-align: left; width: 30em; box-sizing: border-box; }
   </style>
 </head>
 <body><script src="overlay.js"></script></body>

@@ -3,8 +3,10 @@ const { emitTo, listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
 // Preferences survive restarts; losing them is harmless.
-const prefs = { spoken: "en", show: "en", captions: true, size: 34, raise: 8 };
+const prefs = { spoken: "en", show: "en", captions: "steady", size: 34, raise: 8 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("prefs"))); } catch {}
+// Older versions stored on or off.
+if (typeof prefs.captions !== "string") prefs.captions = prefs.captions ? "steady" : "off";
 const save = () => { try { localStorage.setItem("prefs", JSON.stringify(prefs)); } catch {} };
 
 let found = { titles: [], season: null, episode: null };
@@ -165,8 +167,16 @@ for (const id of ["size", "raise"]) {
   $(id).value = prefs[id];
   $(id).oninput = () => { prefs[id] = Number($(id).value); save(); look(); };
 }
-$("captions").checked = prefs.captions;
-$("captions").onchange = () => { prefs.captions = $("captions").checked; save(); };
+const captions = document.querySelectorAll("select.captions");
+for (const c of captions) {
+  c.value = prefs.captions;
+  c.onchange = () => {
+    prefs.captions = c.value;
+    for (const other of captions) other.value = c.value;
+    save();
+    invoke("captions", { mode: c.value });
+  };
+}
 
 invoke("languages").then((all) => {
   for (const id of ["spoken", "show"]) {

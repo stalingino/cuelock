@@ -21,5 +21,7 @@ object Native {
     external fun start(request: String, listener: Listener): Long
     external fun push(handle: Long, samples: ShortArray, count: Int)
     external fun nudge(handle: Long, seconds: Double): Double
+    /** "steady", "fast" or "off". */
+    external fun captions(handle: Long, mode: String)
     external fun stop(handle: Long)
 }

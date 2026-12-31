@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use cuelock_core::Query;
 use cuelock_engine::{
     language,
-    live::{Live, Request, Source, Update},
+    live::{CaptionMode, Live, Request, Source, Update},
     subtitles,
 };
 use std::path::PathBuf;
@@ -18,14 +18,14 @@ cuelock: subtitles that follow whatever your computer is playing
 
   --spoken <lang>    language being spoken        (default en)
   --show <lang>      language of the subtitles    (default: same as spoken)
-  --no-captions      stay blank until a subtitle matches
+  --captions <mode>  until a subtitle matches: steady (default), fast or off
   --wav <file>       listen to a 16 kHz mono recording instead of the system
   --languages        list languages";
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (mut title, mut files, mut wav) = (Vec::new(), Vec::<PathBuf>::new(), None);
-    let (mut spoken, mut show, mut captions) = ("en".to_string(), None, true);
+    let (mut spoken, mut show, mut captions) = ("en".to_string(), None, CaptionMode::Steady);
     while let Some(a) = args.next() {
         let mut value = || args.next().with_context(|| format!("{a} needs a value"));
         match a.as_str() {
@@ -47,7 +47,15 @@ fn main() -> Result<()> {
             "--spoken" => spoken = value()?,
             "--show" => show = Some(value()?),
             "--wav" => wav = Some(value()?),
-            "--no-captions" => captions = false,
+            "--captions" => {
+                captions = match value()?.as_str() {
+                    "steady" => CaptionMode::Steady,
+                    "fast" => CaptionMode::Fast,
+                    "off" => CaptionMode::Off,
+                    x => bail!("--captions is steady, fast or off, not {x}"),
+                }
+            }
+            "--no-captions" => captions = CaptionMode::Off,
             x if x.starts_with('-') => bail!("unknown option {x}\n\n{HELP}"),
             _ => title.push(a),
         }

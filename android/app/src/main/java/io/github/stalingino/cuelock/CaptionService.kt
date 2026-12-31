@@ -62,6 +62,7 @@ class CaptionService : Service() {
         Status.begin()
         box = CaptionBox(this, nudge = { if (handle == 0L) 0.0 else Native.nudge(handle, it) }, close = { finish(null) })
         Status.onScreen = { box?.refresh() }
+        Status.setCaptions = { if (handle != 0L) Native.captions(handle, it) }
         lateinit var mine: Native.Listener
         mine = Native.Listener { json -> main.post { if (current === mine) onUpdate(JSONObject(json)) } }
         current = mine
@@ -159,6 +160,7 @@ class CaptionService : Service() {
         projection = null
         p?.stop()
         Status.onScreen = null
+        Status.setCaptions = null
         box?.remove()
         handle = 0
         pump = null

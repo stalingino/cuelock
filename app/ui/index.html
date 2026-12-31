@@ -16,7 +16,12 @@
     <div class="choices">
       <label>Spoken language <select id="spoken"></select></label>
       <label>Subtitles in <select id="show"></select></label>
-      <label class="check"><input id="captions" type="checkbox" checked> Show live captions until a subtitle matches</label>
+      <label class="wide">Live captions until a subtitle matches
+        <select class="captions">
+          <option value="steady">Steady: words never change, about 2 s late</option>
+          <option value="fast">Fast: sooner, but gets corrected</option>
+          <option value="off">Off</option>
+        </select></label>
     </div>
     <p id="error" class="error" role="alert" hidden></p>
     <button id="start" class="primary" type="button" disabled>Start</button>
@@ -37,6 +42,12 @@
           <button id="earlier" type="button">Earlier</button>
         </span>
       </div>
+      <label class="row">Live captions
+        <select class="captions">
+          <option value="steady">Steady</option>
+          <option value="fast">Fast</option>
+          <option value="off">Off</option>
+        </select></label>
       <label class="row">Text size <input id="size" type="range" min="18" max="64" step="1"></label>
       <label class="row">Height on screen <input id="raise" type="range" min="2" max="70" step="1"></label>
     </div>

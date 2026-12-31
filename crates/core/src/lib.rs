@@ -4,6 +4,7 @@
 //! of the timing logic can be tested deterministically.
 
 pub mod align;
+pub mod captions;
 pub mod index;
 pub mod session;
 pub mod srt;

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use cuelock_core::Query;
 use cuelock_engine::{
     language::{self, LANGUAGES},
-    live::{Live, Request, Source},
+    live::{CaptionMode, Live, Request, Source},
     models,
     subtitles::{self, Title},
 };
@@ -33,7 +33,7 @@ struct Start {
     files: Vec<PathBuf>,
     spoken: String,
     show: String,
-    captions: bool,
+    captions: CaptionMode,
     microphone: bool,
 }
 
@@ -160,6 +160,23 @@ pub extern "system" fn Java_io_github_stalingino_cuelock_Native_nudge(
 ) -> jdouble {
     // SAFETY: called on the main thread, as is `stop`.
     unsafe { borrow(handle) }.map_or(0.0, |h| h.live.nudge(seconds))
+}
+
+/// `mode` is "steady", "fast" or "off".
+#[no_mangle]
+pub extern "system" fn Java_io_github_stalingino_cuelock_Native_captions(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    mode: JString,
+) {
+    let mode = text(&mut env, &mode)
+        .ok()
+        .and_then(|m| serde_json::from_value(json!(m)).ok());
+    // SAFETY: called on the main thread, as is `stop`.
+    if let (Some(h), Some(mode)) = (unsafe { borrow(handle) }, mode) {
+        h.live.set_captions(mode);
+    }
 }
 
 #[no_mangle]

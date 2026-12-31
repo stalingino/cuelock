@@ -27,6 +27,12 @@ pub struct Window {
     epoch: u64,
 }
 
+impl Window {
+    pub fn end(&self) -> f64 {
+        self.start + self.samples.len() as f64 / SAMPLE_RATE as f64
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// Position found, or found again after a jump.
@@ -87,6 +93,9 @@ pub struct Session {
     pub ambient: bool,
     /// Hand out audio even with no subtitles loaded, for live captions.
     pub always_listen: bool,
+    /// Seconds between passes while searching, if not the usual 1.5. Shorter
+    /// makes captions prompter but costs more processing.
+    pub search_every: Option<f64>,
     absent: u32,
 }
 
@@ -204,7 +213,7 @@ impl Session {
         let since = self.now() - self.last_window;
         let unsure = self.misses > 0 || self.unpaused.is_some();
         let (every, len, min) = match (&self.clock, unsure) {
-            (None, _) => (1.5, KEEP, 3.0),
+            (None, _) => (self.search_every.unwrap_or(1.5), KEEP, 3.0),
             (Some(_), true) => (2.0, 6.0, 2.5),
             (Some(_), false) => (4.0, 8.0, 3.0),
         };
@@ -241,7 +250,7 @@ impl Session {
                 })
             })
             .collect();
-        let end = window.start + window.samples.len() as f64 / SAMPLE_RATE as f64;
+        let end = window.end();
         if heard.len() < 3 {
             return self.missing_dialogue(window.start, end);
         }

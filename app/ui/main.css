@@ -57,9 +57,10 @@ button:active { transform: translateY(1px); }
 .primary:disabled { opacity: .4; }
 .choices { border-top: 1.5px solid var(--line); padding: 14px 0; margin-top: 12px; display: grid; gap: 10px; }
 #setup .choices { grid-template-columns: 1fr 1fr; }
-.choices label:not(.row, .check) { display: grid; gap: 4px; color: var(--soft); }
-.check { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
-.check input, input[type=range] { accent-color: var(--mark); }
+.choices label:not(.row) { display: grid; gap: 4px; color: var(--soft); }
+.wide { grid-column: 1 / -1; }
+.row select { width: 62%; }
+input[type=range] { accent-color: var(--mark); }
 select { font: inherit; color: var(--ink); background: var(--raised); border: 1.5px solid var(--line); border-radius: 8px; padding: 7px 8px; width: 100%; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 36px; }
 .row input { width: 52%; }

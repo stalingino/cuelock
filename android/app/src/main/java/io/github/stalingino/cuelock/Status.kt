@@ -23,6 +23,9 @@ object Status {
         }
     var onScreen: (() -> Unit)? = null
 
+    /** Changes the running session's caption mode. */
+    var setCaptions: ((String) -> Unit)? = null
+
     fun begin() {
         running = true
         state = null

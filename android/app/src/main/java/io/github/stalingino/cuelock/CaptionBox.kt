@@ -66,6 +66,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
         text = message
         line.text = message
         line.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (kind == Kind.SUBTITLE) size else size * 0.8f)
+        line.gravity = if (kind == Kind.LIVE) Gravity.START else Gravity.CENTER
         line.setTypeface(null, if (kind == Kind.SUBTITLE) Typeface.BOLD else Typeface.NORMAL)
         line.setTextColor(if (kind == Kind.LIVE) 0xFFF7DC8A.toInt() else 0xFFFFFFFF.toInt())
         refresh()

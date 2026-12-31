@@ -3,7 +3,7 @@
 use cuelock_core::Query;
 use cuelock_engine::{
     language::{self, LANGUAGES},
-    live::{Live, Request, Source, Update},
+    live::{CaptionMode, Live, Request, Source, Update},
     subtitles::{self, Title},
 };
 use serde::{Deserialize, Serialize};
@@ -84,7 +84,7 @@ struct Start {
     files: Vec<PathBuf>,
     spoken: String,
     show: String,
-    captions: bool,
+    captions: CaptionMode,
 }
 
 #[tauri::command]
@@ -158,6 +158,13 @@ fn nudge(app: AppHandle, state: State<App>, seconds: f64) {
     }
 }
 
+#[tauri::command]
+fn captions(state: State<App>, mode: CaptionMode) {
+    if let Some(l) = state.live.lock().unwrap().as_ref() {
+        l.set_captions(mode);
+    }
+}
+
 /// Across the bottom of whichever screen the main window is on.
 fn place_overlay(overlay: &WebviewWindow, main: &WebviewWindow) {
     let Some(m) = main
@@ -218,7 +225,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
-            languages, find, pick_files, start, stop, nudge
+            languages, find, pick_files, start, stop, nudge, captions
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

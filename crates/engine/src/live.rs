@@ -9,20 +9,39 @@ use crate::{
     subtitles::{self, Title},
 };
 use anyhow::{bail, Context, Result};
-use cuelock_core::{title::resolve, Episode, Event, Session, SAMPLE_RATE};
-use serde::Serialize;
+use cuelock_core::{captions::Captions, title::resolve, Episode, Event, Session, SAMPLE_RATE};
+use serde::{Deserialize, Serialize};
 use sherpa_onnx::LinearResampler;
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
         Arc, Mutex, MutexGuard,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// Speech recognition shown while no subtitle matches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum CaptionMode {
+    Off,
+    /// Words appear once settled and never change, about two seconds late.
+    #[default]
+    Steady,
+    /// Words appear at once and get corrected.
+    Fast,
+}
+
+impl CaptionMode {
+    fn from_u8(n: u8) -> Self {
+        [CaptionMode::Off, CaptionMode::Steady, CaptionMode::Fast][n.min(2) as usize]
+    }
+}
 
 pub struct Request {
     pub title: Option<Title>,
@@ -31,8 +50,7 @@ pub struct Request {
     pub files: Vec<PathBuf>,
     pub spoken: &'static Language,
     pub show: &'static Language,
-    /// Show raw speech recognition while no subtitle matches.
-    pub captions: bool,
+    pub captions: CaptionMode,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -77,6 +95,7 @@ struct Shared {
     /// The user ended it, so whatever failed on the way down is not news.
     cancelled: AtomicBool,
     no_audio: AtomicBool,
+    captions: AtomicU8,
     caption: Mutex<Option<(Instant, String)>>,
     report: Report,
 }
@@ -84,6 +103,9 @@ struct Shared {
 impl Shared {
     fn session(&self) -> MutexGuard<'_, Session> {
         self.session.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn captions(&self) -> CaptionMode {
+        CaptionMode::from_u8(self.captions.load(Ordering::Relaxed))
     }
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
@@ -125,6 +147,7 @@ impl Live {
             stop: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
             no_audio: AtomicBool::new(false),
+            captions: AtomicU8::new(req.captions as u8),
             caption: Mutex::new(None),
             report: Arc::new(report),
         });
@@ -152,6 +175,13 @@ impl Live {
         let mut s = self.shared.session();
         s.nudge = ((s.nudge + seconds) * 10.0).round() / 10.0;
         s.nudge
+    }
+
+    /// Change how live captions behave, effective at once.
+    pub fn set_captions(&self, mode: CaptionMode) {
+        self.shared.captions.store(mode as u8, Ordering::Relaxed);
+        self.shared.session().always_listen = mode != CaptionMode::Off;
+        *self.shared.caption.lock().unwrap() = None;
     }
 
     pub fn wait(mut self) {
@@ -311,7 +341,7 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
                         queue.push(ep);
                     }
                 },
-                None if req.captions => {
+                None if s.captions() != CaptionMode::Off => {
                     s.tell(Update::Notice {
                         text: format!(
                             "{}. Showing live captions instead",
@@ -324,10 +354,10 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
             }
         }
     }
-    if lib.loaded == 0 && (req.title.is_none() || !req.captions) {
+    if lib.loaded == 0 && (req.title.is_none() || s.captions() == CaptionMode::Off) {
         bail!("choose a title or a subtitle file");
     }
-    s.session().always_listen = req.captions;
+    s.session().always_listen = s.captions() != CaptionMode::Off;
 
     // With no file at all, caption in English if that is what was asked for.
     let translate = lib
@@ -363,12 +393,11 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
     });
     let recognizer = Recognizer::load(&dir, req.spoken, task())?;
 
-    let captions = req.captions;
     let (want_tx, want_rx) = mpsc::channel::<Vec<Episode>>();
     let listener = {
         let s = s.clone();
         let next = lib.all.clone();
-        thread::spawn(move || listen(&s, &recognizer, captions, &next, &want_tx))
+        thread::spawn(move || listen(&s, &recognizer, &next, &want_tx))
     };
     let librarian = {
         let s = s.clone();
@@ -480,24 +509,52 @@ fn announce(s: &Shared) {
     s.tell(update);
 }
 
-fn listen(s: &Shared, recognizer: &Recognizer, captions: bool, all: &[Episode], want: &mpsc::Sender<Vec<Episode>>) {
+fn caption(s: &Shared, text: String) {
+    *s.caption.lock().unwrap() = (!text.is_empty()).then(|| (Instant::now(), text));
+}
+
+fn listen(s: &Shared, recognizer: &Recognizer, all: &[Episode], want: &mpsc::Sender<Vec<Episode>>) {
+    let mut steady = Captions::default();
+    let mut last_pass = Instant::now();
     while !s.stopping() {
         let window = s.session().next_window();
         let Some(w) = window else {
+            // Nothing more is coming that could change the last few words.
+            if !steady.is_idle() && last_pass.elapsed() > Duration::from_millis(2500) && !steady.finish().is_empty() {
+                caption(s, steady.page());
+            }
             thread::sleep(Duration::from_millis(60));
             continue;
         };
+        last_pass = Instant::now();
         let words = recognizer.words(&w.samples);
+        let took = last_pass.elapsed();
         let mut session = s.session();
         let events = session.heard(&w, &words);
         let group = session.current_group();
         let ep = group.and_then(|g| session.episode(g));
+        let mode = s.captions();
+        // Check more often if this machine keeps up easily: words settle sooner.
+        let quick = mode == CaptionMode::Steady && took < Duration::from_millis(400);
+        session.search_every = quick.then_some(0.8);
         drop(session);
-        if captions && group.is_none() {
-            // The last few seconds, about two lines' worth.
-            let from = words.len().saturating_sub(14);
-            let text = words[from..].iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" ");
-            *s.caption.lock().unwrap() = (!text.is_empty()).then(|| (Instant::now(), text));
+        match mode {
+            _ if group.is_some() => steady = Captions::default(),
+            CaptionMode::Off => {}
+            CaptionMode::Steady => {
+                let timed: Vec<(f64, String)> = words.iter().map(|(t, x)| (w.start + t, x.clone())).collect();
+                if !steady.hear(&timed, w.end()).is_empty() {
+                    caption(s, steady.page());
+                }
+            }
+            CaptionMode::Fast => {
+                // The last few seconds, about two lines' worth.
+                let from = words.len().saturating_sub(14);
+                caption(
+                    s,
+                    words[from..].iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" "),
+                );
+            }
         }
         if events.iter().any(|e| matches!(e, Event::Locked { .. })) {
             if let Some(e) = ep {

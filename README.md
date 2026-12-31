@@ -30,7 +30,7 @@ You can also download from [Releases](https://github.com/stalingino/cuelock/rele
 2. Press Start and play your video.
 3. After about ten seconds of dialogue, the subtitles lock on.
 
-Until then you see live captions in yellow, straight from the speech model. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves the subtitles running; click Cuelock in the Dock (macOS) or tray (Windows) to get the settings back. On Linux, closing the window quits.
+Until then you see live captions in yellow, straight from the speech model. **Steady** captions show a word once it is settled and never change it, about two seconds late; **Fast** ones show it at once and correct it. You can switch while it runs, or turn them off. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves the subtitles running; click Cuelock in the Dock (macOS) or tray (Windows) to get the settings back. On Linux, closing the window quits.
 
 There is also a `cuelock` command-line tool in Releases that prints the subtitles in a terminal.
 

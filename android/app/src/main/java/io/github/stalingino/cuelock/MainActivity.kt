@@ -22,7 +22,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -53,6 +52,9 @@ class MainActivity : Activity() {
     private var picked: JSONObject? = null
     private var files = emptyList<File>()
     private var searched = ""
+    private var captions: String
+        get() = prefs.getString("captionMode", null) ?: "steady"
+        set(mode) = prefs.edit().putString("captionMode", mode).apply()
     private val search = Runnable { search() }
     private val tick = object : Runnable {
         override fun run() {
@@ -102,9 +104,20 @@ class MainActivity : Activity() {
             check(if (prefs.getBoolean("microphone", false)) R.id.microphone else R.id.phone)
             setOnCheckedChangeListener { _, id -> prefs.edit().putBoolean("microphone", id == R.id.microphone).apply() }
         }
-        at<CheckBox>(R.id.captions).apply {
-            isChecked = prefs.getBoolean("captions", true)
-            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("captions", on).apply() }
+        for (id in CAPTION_PICKERS) {
+            val picker = at<Spinner>(id)
+            picker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, CAPTIONS.values.toList())
+            picker.setSelection(CAPTIONS.keys.indexOf(captions).coerceAtLeast(0))
+            picker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(p: AdapterView<*>?) = Unit
+                override fun onItemSelected(p: AdapterView<*>?, v: View?, i: Int, l: Long) {
+                    val mode = CAPTIONS.keys.elementAt(i)
+                    if (mode == captions) return
+                    captions = mode
+                    for (other in CAPTION_PICKERS) at<Spinner>(other).setSelection(i)
+                    Status.setCaptions?.invoke(mode)
+                }
+            }
         }
         loadLanguages()
         at<Button>(R.id.start).setOnClickListener { begin() }
@@ -289,7 +302,7 @@ class MainActivity : Activity() {
             .put("files", JSONArray(files.map { it.path }))
             .put("spoken", (at<Spinner>(R.id.spoken).selectedItem as Language).code)
             .put("show", (at<Spinner>(R.id.show).selectedItem as Language).code)
-            .put("captions", at<CheckBox>(R.id.captions).isChecked)
+            .put("captions", captions)
             .put("microphone", microphone)
         CaptionService.start(this, request, consent)
     }
@@ -374,6 +387,12 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        val CAPTIONS = linkedMapOf(
+            "steady" to "Steady: words never change, about 2 s late",
+            "fast" to "Fast: sooner, but gets corrected",
+            "off" to "Off",
+        )
+        val CAPTION_PICKERS = listOf(R.id.captions, R.id.captions_now)
         const val OVERLAY = 1
         const val CAPTURE = 2
         const val FILES = 3
