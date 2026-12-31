@@ -6,3 +6,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Cuelock"
 include(":app")
+include(":player")
