@@ -11,8 +11,9 @@ pub mod srt;
 pub mod text;
 pub mod title;
 pub mod tracker;
+pub mod voices;
 
 pub use index::{DocId, Heard, Index, Match};
-pub use session::{Event, Session, Window, SAMPLE_RATE};
+pub use session::{Event, Line, Session, Window, SAMPLE_RATE};
 pub use srt::Cue;
 pub use title::{Episode, Query};

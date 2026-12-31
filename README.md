@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/stalingino/cuelock/main/install.ps1 | iex
 
 **Android** (10 or later, 64-bit ARM): open `Cuelock-android-arm64.apk` from [Releases](https://github.com/stalingino/cuelock/releases) on your phone and allow the install. See [Android](#android).
 
-You need no account, API key or audio driver. The speech model (670 MB) downloads once, the first time you press Start. macOS then asks to let Cuelock record system audio; after allowing it, press Stop and Start if nothing happens.
+You need no account, API key or audio driver. The speech model (670 MB) downloads once, the first time you press Start, and a small one for telling voices apart (27 MB) follows in the background. macOS then asks to let Cuelock record system audio; after allowing it, press Stop and Start if nothing happens.
 
 You can also download from [Releases](https://github.com/stalingino/cuelock/releases). The builds are not signed with a paid certificate, so a browser download triggers a warning on macOS (System Settings > Privacy & Security > Open Anyway) and Windows (More info > Run anyway).
 
@@ -30,7 +30,7 @@ You can also download from [Releases](https://github.com/stalingino/cuelock/rele
 2. Press Start and play your video.
 3. After about ten seconds of dialogue, the subtitles lock on.
 
-Until then you see live captions in yellow, straight from the speech model. **Steady** captions show a word once it is settled and never change it, about two seconds late; **Fast** ones show it at once and correct it. You can switch while it runs, or turn them off. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves the subtitles running; click Cuelock in the Dock (macOS) or tray (Windows) to get the settings back. On Linux, closing the window quits.
+Until then you see live captions, straight from the speech model. **Steady** captions show a word once it is settled and never change it, about two seconds late; **Fast** ones show it at once and correct it. You can switch while it runs, or turn them off. Each voice gets its own colour, which you can also turn off. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves the subtitles running; click Cuelock in the Dock (macOS) or tray (Windows) to get the settings back. On Linux, closing the window quits.
 
 There is also a `cuelock` command-line tool in Releases that prints the subtitles in a terminal.
 
@@ -54,6 +54,7 @@ title ─► subtitle files for this and next episodes ──┘
 - **Matching.** Each heard word votes for "subtitle time minus audio time", weighted by how rare the word is. Misheard words scatter; the true position collects many votes at one offset. A lock needs a clear win over every other position in every loaded episode.
 - **Tracking.** A clock runs between checks, which happen every four seconds. It handles pauses (players go fully silent), jumps, faster playback, and files timed for another frame rate.
 - **Episodes.** The next two episodes load in the background and compete in the same vote. If dialogue starts matching the next one, Cuelock switches. A "previously on" recap counts as the new episode.
+- **Speaker colours.** A small network turns a second or more of each line into a voice fingerprint; similar fingerprints share a colour. A line gets its colour once and keeps it. The number of voices is open. There are eight colours, so with a larger cast, the voice silent for longest passes its colour on.
 - **Speech models.** [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) for 25 European languages, chosen for its accurate word timings, and Whisper Small for the rest. Both run on the CPU through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
 
 ## Accuracy
@@ -74,13 +75,14 @@ This is read speech. Films with shouting, overlap and loud effects will take lon
 - With the microphone, a pause is only noticed when expected dialogue goes missing, so a line or two may still appear after you pause.
 - **Languages outside Parakeet's 25, such as Hindi and Tamil, are experimental.** Matching needs subtitles in the spoken language, and those are often missing. Cuelock then translates the speech to English to match English subtitles, which failed to hold sync in testing.
 - When you read a different language than you hear, the two files are lined up by timing. Loosely timed translations can be off by a moment.
+- Speaker colours are a guess. On TV recordings with labelled speakers (2 to 10 people), 95% of speech got the right colour from its first second, 93% with music underneath. A voice's first line, very short lines, people talking over each other, shouting and disguised voices do worse. Cuelock cannot know names. Speakers are found by sound, so a line's colour appears about a second after the line does. A new voice needs up to three seconds.
 - Subtitles come from what volunteers upload, so some shows have gaps. Where there is no file, you get live captions only.
 - Stretches without dialogue give it nothing to check. After a skip it waits for the next few lines.
 - On Linux the overlay needs X11, or a Wayland desktop that allows windows to stay on top.
 
 ## Privacy
 
-Audio is processed on your computer and is never saved or sent. Cuelock contacts Cinemeta and the OpenSubtitles add-on (both run by Stremio) with the title you search for, the subtitle host to download files, and Hugging Face to fetch the speech model. Subtitles are cached on your computer.
+Audio is processed on your computer and is never saved or sent. Cuelock contacts Cinemeta and the OpenSubtitles add-on (both run by Stremio) with the title you search for, the subtitle host to download files, and Hugging Face to fetch the speech models. Subtitles are cached on your computer.
 
 ## Build
 
@@ -104,4 +106,4 @@ Pushing a tag like `v0.1.0` builds every platform and publishes a release.
 
 ## Credits
 
-Code is [MIT](LICENSE). Parakeet TDT 0.6B v3 is by NVIDIA, licensed CC BY 4.0. Whisper is by OpenAI, MIT. Subtitles come from the OpenSubtitles community and belong to their authors.
+Code is [MIT](LICENSE). Parakeet TDT 0.6B v3 is by NVIDIA, licensed CC BY 4.0. Whisper is by OpenAI, MIT. The voice model is by [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), CC BY 4.0. Subtitles come from the OpenSubtitles community and belong to their authors.

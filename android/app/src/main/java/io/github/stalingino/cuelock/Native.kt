@@ -23,5 +23,7 @@ object Native {
     external fun nudge(handle: Long, seconds: Double): Double
     /** "steady", "fast" or "off". */
     external fun captions(handle: Long, mode: String)
+    /** Whether to colour text by speaker. */
+    external fun colours(handle: Long, on: Boolean)
     external fun stop(handle: Long)
 }

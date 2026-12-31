@@ -26,7 +26,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
     private val controls: View = view.findViewById(R.id.controls)
     private var size = prefs.getFloat("size", 20f)
     private var height = prefs.getFloat("height", 0.74f)
-    private var text = ""
+    private var text: CharSequence = ""
     private var dragging = false
 
     private val params = WindowManager.LayoutParams(
@@ -62,7 +62,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
 
     enum class Kind { SUBTITLE, LIVE, STATUS }
 
-    fun show(message: String, kind: Kind) {
+    fun show(message: CharSequence, kind: Kind) {
         text = message
         line.text = message
         line.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (kind == Kind.SUBTITLE) size else size * 0.8f)

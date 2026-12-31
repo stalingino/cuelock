@@ -4,10 +4,10 @@ use anyhow::{bail, Context, Result};
 use cuelock_core::Query;
 use cuelock_engine::{
     language,
-    live::{CaptionMode, Live, Request, Source, Update},
+    live::{CaptionMode, Live, Request, Source, Span, Update},
     subtitles,
 };
-use std::path::PathBuf;
+use std::{io::IsTerminal, path::PathBuf};
 
 const HELP: &str = "\
 cuelock: subtitles that follow whatever your computer is playing
@@ -19,13 +19,25 @@ cuelock: subtitles that follow whatever your computer is playing
   --spoken <lang>    language being spoken        (default en)
   --show <lang>      language of the subtitles    (default: same as spoken)
   --captions <mode>  until a subtitle matches: steady (default), fast or off
+  --no-colours       do not colour text by speaker
   --wav <file>       listen to a 16 kHz mono recording instead of the system
   --languages        list languages";
+
+/// In the speaker's colour, using terminal escape codes.
+fn paint(s: &Span) -> String {
+    let text = s.text.replace('\n', " / ");
+    match s.colour.and_then(|c| u32::from_str_radix(&c[1..], 16).ok()) {
+        Some(c) => format!("\x1b[38;2;{};{};{}m{text}\x1b[0m", c >> 16, c >> 8 & 255, c & 255),
+        None => text,
+    }
+}
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (mut title, mut files, mut wav) = (Vec::new(), Vec::<PathBuf>::new(), None);
     let (mut spoken, mut show, mut captions) = ("en".to_string(), None, CaptionMode::Steady);
+    // Colour codes would only be noise in a file.
+    let mut colours = std::io::stdout().is_terminal();
     while let Some(a) = args.next() {
         let mut value = || args.next().with_context(|| format!("{a} needs a value"));
         match a.as_str() {
@@ -55,6 +67,8 @@ fn main() -> Result<()> {
                     x => bail!("--captions is steady, fast or off, not {x}"),
                 }
             }
+            "--no-colours" | "--no-colors" => colours = false,
+            "--colours" | "--colors" => colours = true,
             "--no-captions" => captions = CaptionMode::Off,
             x if x.starts_with('-') => bail!("unknown option {x}\n\n{HELP}"),
             _ => title.push(a),
@@ -97,12 +111,14 @@ fn main() -> Result<()> {
         spoken: lang(&spoken)?,
         show: lang(show.as_deref().unwrap_or(&spoken))?,
         captions,
+        colours,
     };
     Live::start(req, source, |u| match u {
-        Update::Subtitle { text: Some(t), live } => {
-            println!("{}{}", if live { "~ " } else { "" }, t.replace('\n', " / "))
+        Update::Subtitle { spans, .. } if spans.is_empty() => {}
+        Update::Subtitle { spans, live } => {
+            let text: String = spans.iter().map(paint).collect();
+            println!("{}{text}", if live { "~ " } else { "" })
         }
-        Update::Subtitle { .. } => {}
         Update::Downloading { done, total } => eprint!("\rDownloading speech model {}%   ", done * 100 / total.max(1)),
         Update::Preparing { detail } => eprintln!("\r{detail}..."),
         Update::Listening { episodes } => eprintln!("[listening, {episodes} loaded]"),

@@ -26,6 +26,9 @@ object Status {
     /** Changes the running session's caption mode. */
     var setCaptions: ((String) -> Unit)? = null
 
+    /** Turns the running session's speaker colours on or off. */
+    var setColours: ((Boolean) -> Unit)? = null
+
     fun begin() {
         running = true
         state = null

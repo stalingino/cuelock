@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -21,6 +22,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Listens, runs the engine and shows the caption box while other apps are in front. */
@@ -63,6 +68,7 @@ class CaptionService : Service() {
         box = CaptionBox(this, nudge = { if (handle == 0L) 0.0 else Native.nudge(handle, it) }, close = { finish(null) })
         Status.onScreen = { box?.refresh() }
         Status.setCaptions = { if (handle != 0L) Native.captions(handle, it) }
+        Status.setColours = { if (handle != 0L) Native.colours(handle, it) }
         lateinit var mine: Native.Listener
         mine = Native.Listener { json -> main.post { if (current === mine) onUpdate(JSONObject(json)) } }
         current = mine
@@ -118,13 +124,26 @@ class CaptionService : Service() {
         return builder.build().also { check(it.state == AudioRecord.STATE_INITIALIZED) { "Could not start listening" } }
     }
 
+    private fun coloured(spans: JSONArray): CharSequence {
+        val text = SpannableStringBuilder()
+        for (i in 0 until spans.length()) {
+            val s = spans.getJSONObject(i)
+            val from = text.length
+            text.append(s.getString("text"))
+            if (!s.isNull("colour")) {
+                val colour = ForegroundColorSpan(Color.parseColor(s.getString("colour")))
+                text.setSpan(colour, from, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return text
+    }
+
     private fun onUpdate(u: JSONObject) {
         val b = box ?: return
         when (u.getString("kind")) {
             "subtitle" -> {
                 val live = u.getBoolean("live")
-                val text = if (u.isNull("text")) "" else u.getString("text")
-                b.show(text, if (live) CaptionBox.Kind.LIVE else CaptionBox.Kind.SUBTITLE)
+                b.show(coloured(u.getJSONArray("spans")), if (live) CaptionBox.Kind.LIVE else CaptionBox.Kind.SUBTITLE)
                 return
             }
             "downloading" -> b.show("Downloading the speech model: ${100 * u.getLong("done") / u.getLong("total")}%", CaptionBox.Kind.STATUS)
@@ -161,6 +180,7 @@ class CaptionService : Service() {
         p?.stop()
         Status.onScreen = null
         Status.setCaptions = null
+        Status.setColours = null
         box?.remove()
         handle = 0
         pump = null

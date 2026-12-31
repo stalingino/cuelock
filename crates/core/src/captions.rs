@@ -18,7 +18,50 @@ const WOBBLE: f64 = 0.12;
 /// and never this much.
 const DRIFT: f64 = 0.8;
 
-type Word = (f64, String);
+/// A pause this long ends a sentence that has no full stop.
+const BREATH: f64 = 0.8;
+
+pub type Word = (f64, String);
+
+/// A sentence, taken to be one person speaking.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sentence {
+    pub from: f64,
+    pub to: f64,
+    /// Whether more words may still join it.
+    pub open: bool,
+}
+
+/// Split timed words at full stops and pauses.
+pub fn sentences(words: &[Word]) -> Vec<Sentence> {
+    let mut all: Vec<Sentence> = Vec::new();
+    let mut before = f64::MIN;
+    for (t, w) in words {
+        // The recogniser reports where words start, not where they end.
+        let end = t + 0.15 + 0.05 * w.chars().count() as f64;
+        match all.last_mut() {
+            Some(s) if s.open && t - before < BREATH => s.to = end,
+            last => {
+                if let Some(s) = last {
+                    s.open = false;
+                    s.to = s.to.min(*t);
+                }
+                all.push(Sentence {
+                    from: *t,
+                    to: end,
+                    open: true,
+                });
+            }
+        }
+        if w.trim_end_matches(['"', '\'', ')', '»', '”'])
+            .ends_with(['.', '?', '!', '…'])
+        {
+            all.last_mut().unwrap().open = false;
+        }
+        before = *t;
+    }
+    all
+}
 
 #[derive(Default)]
 pub struct Captions {
@@ -29,7 +72,9 @@ pub struct Captions {
     /// The previous pass's opinion on what follows.
     guess: Vec<Word>,
     /// The last two lines, oldest first.
-    lines: Vec<String>,
+    lines: Vec<Vec<Word>>,
+    /// Settled words of the last while.
+    recent: Vec<Word>,
     last: f64,
 }
 
@@ -95,12 +140,12 @@ impl Captions {
             if t - self.last > GAP {
                 self.lines.clear();
             }
+            let width = |l: &[Word]| l.iter().map(|w| w.1.chars().count() + 1).sum::<usize>();
+            let word = (*t, w.to_string());
+            self.recent.push(word.clone());
             match self.lines.last_mut() {
-                Some(l) if l.chars().count() + 1 + w.chars().count() <= LINE => {
-                    l.push(' ');
-                    l.push_str(w);
-                }
-                _ => self.lines.push(w.to_string()),
+                Some(l) if width(l) + w.chars().count() <= LINE => l.push(word),
+                _ => self.lines.push(vec![word]),
             }
             // Roll up: the top line leaves only when a third begins.
             if self.lines.len() > 2 {
@@ -112,11 +157,22 @@ impl Captions {
         }
         let extra = self.tail.len().saturating_sub(4);
         self.tail.drain(..extra);
+        self.recent.retain(|w| w.0 > self.last - 30.0);
     }
 
     /// What belongs on screen: settled words only.
+    pub fn lines(&self) -> &[Vec<Word>] {
+        &self.lines
+    }
+
     pub fn page(&self) -> String {
-        self.lines.join("\n")
+        let line = |l: &Vec<Word>| l.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ");
+        self.lines.iter().map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The sentences behind what is on screen.
+    pub fn sentences(&self) -> Vec<Sentence> {
+        sentences(&self.recent)
     }
 }
 
@@ -187,6 +243,18 @@ mod tests {
         c.hear(&pass("we saw the sheep sail no no", 0.05), 3.0);
         c.hear(&pass("we saw the sheep sail no no no", 0.0), 3.5);
         assert_eq!(c.page(), "we saw the ship sail no no");
+    }
+
+    #[test]
+    fn sentences_end_at_full_stops_and_pauses() {
+        let mut words = pass("Where is he? I don't know", 1.0);
+        words.extend(pass("Well \"find him.\"", 6.0));
+        let s = sentences(&words);
+        let from: Vec<f64> = s.iter().map(|s| (s.from * 10.0).round() / 10.0).collect();
+        assert_eq!(from, [1.0, 2.2, 6.0]);
+        assert_eq!(s.iter().map(|s| s.open).collect::<Vec<_>>(), [false; 3]);
+        assert!(s[0].to <= s[1].from && s[1].to < 4.0, "{s:?}");
+        assert!(sentences(&pass("not over yet", 0.0))[0].open);
     }
 
     #[test]

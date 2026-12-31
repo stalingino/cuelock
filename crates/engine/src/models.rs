@@ -68,6 +68,18 @@ pub const WHISPER: Model = Model {
     ],
 };
 
+/// Tells voices apart, for speaker colours. By WeSpeaker, CC BY 4.0.
+pub const VOICES: Model = Model {
+    name: "voices",
+    repo: "csukuangfj/speaker-embedding-models",
+    revision: "7829dca2f727a909e19d85983779c16db91a8f98",
+    files: &[(
+        "wespeaker_en_voxceleb_resnet34_LM.onnx",
+        26_530_589,
+        "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+    )],
+};
+
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Choose where files go. Android apps are told their folder at run time.
@@ -114,7 +126,7 @@ impl Model {
                 while let Err(e) = fetch(&url, &path, *size, sha, &mut |n| progress(done + n, self.bytes())) {
                     tries += 1;
                     if tries >= 4 || e.to_string() == CANCELLED {
-                        return Err(e.context("speech model download failed"));
+                        return Err(e.context("download failed"));
                     }
                     std::thread::sleep(std::time::Duration::from_secs(2 * tries));
                 }

@@ -4,12 +4,17 @@
 use crate::{
     asr::{self, Recognizer, Task},
     capture::Capture,
+    colours::{Colours, Key, Listener},
     language::Language,
     net::Busy,
     subtitles::{self, Title},
 };
 use anyhow::{bail, Context, Result};
-use cuelock_core::{captions::Captions, title::resolve, Episode, Event, Session, SAMPLE_RATE};
+use cuelock_core::{
+    captions::{sentences, Captions, Sentence, Word},
+    title::resolve,
+    Episode, Event, Session, SAMPLE_RATE,
+};
 use serde::{Deserialize, Serialize};
 use sherpa_onnx::LinearResampler;
 use std::{
@@ -51,6 +56,26 @@ pub struct Request {
     pub spoken: &'static Language,
     pub show: &'static Language,
     pub captions: CaptionMode,
+    /// Colour text by who is speaking.
+    pub colours: bool,
+}
+
+/// Text in one colour, as `#rrggbb`, or without one if the speaker is unknown.
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct Span {
+    pub text: String,
+    pub colour: Option<&'static str>,
+}
+
+/// Append text, extending the last span if the colour stays the same.
+fn add(spans: &mut Vec<Span>, text: &str, colour: Option<&'static str>) {
+    match spans.last_mut() {
+        Some(s) if s.colour == colour || text.trim().is_empty() => s.text.push_str(text),
+        _ => spans.push(Span {
+            text: text.to_string(),
+            colour,
+        }),
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -75,8 +100,9 @@ pub enum Update {
     Paused,
     /// No sound is arriving at all.
     NoAudio,
+    /// What to show now, line breaks included. Empty for nothing.
     Subtitle {
-        text: Option<String>,
+        spans: Vec<Span>,
         live: bool,
     },
     Notice {
@@ -85,6 +111,13 @@ pub enum Update {
     Stopped {
         error: Option<String>,
     },
+}
+
+/// Recognised speech to show, and the sentences it is made of.
+struct Caption {
+    since: Instant,
+    lines: Vec<Vec<Word>>,
+    sentences: Vec<Sentence>,
 }
 
 type Report = Arc<dyn Fn(Update) + Send + Sync>;
@@ -96,7 +129,9 @@ struct Shared {
     cancelled: AtomicBool,
     no_audio: AtomicBool,
     captions: AtomicU8,
-    caption: Mutex<Option<(Instant, String)>>,
+    caption: Mutex<Option<Caption>>,
+    coloured: AtomicBool,
+    colours: Colours,
     report: Report,
 }
 
@@ -149,6 +184,8 @@ impl Live {
             no_audio: AtomicBool::new(false),
             captions: AtomicU8::new(req.captions as u8),
             caption: Mutex::new(None),
+            coloured: AtomicBool::new(req.colours),
+            colours: Colours::default(),
             report: Arc::new(report),
         });
         let s = shared.clone();
@@ -159,7 +196,7 @@ impl Live {
                 .map(|e| format!("{e:#}"));
             s.stop.store(true, Ordering::Relaxed);
             s.tell(Update::Subtitle {
-                text: None,
+                spans: Vec::new(),
                 live: false,
             });
             s.tell(Update::Stopped { error });
@@ -182,6 +219,11 @@ impl Live {
         self.shared.captions.store(mode as u8, Ordering::Relaxed);
         self.shared.session().always_listen = mode != CaptionMode::Off;
         *self.shared.caption.lock().unwrap() = None;
+    }
+
+    /// Turn speaker colours on or off, effective at once.
+    pub fn set_colours(&self, on: bool) {
+        self.shared.coloured.store(on, Ordering::Relaxed);
     }
 
     pub fn wait(mut self) {
@@ -404,11 +446,45 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
         lib.background = true;
         thread::spawn(move || stock(&s, lib, queue, near, &want_rx))
     };
+    let painter = {
+        let s = s.clone();
+        thread::spawn(move || paint(&s))
+    };
     let result = play(s, source);
     s.stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     let _ = librarian.join();
+    let _ = painter.join();
     result
+}
+
+/// Find out who speaks each line. Never holds anything else up: until it has an
+/// answer, text is simply shown without a colour.
+fn paint(s: &Shared) {
+    let mut listener = None;
+    while !s.stopping() {
+        if !s.coloured.load(Ordering::Relaxed) {
+            thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+        let l = match &mut listener {
+            Some(l) => l,
+            None => match Listener::load(&mut || !s.stopping() && s.coloured.load(Ordering::Relaxed)) {
+                Ok(l) => listener.insert(l),
+                Err(_) if s.stopping() || !s.coloured.load(Ordering::Relaxed) => continue,
+                Err(e) => {
+                    s.tell(Update::Notice {
+                        text: format!("No speaker colours for now: {e:#}"),
+                    });
+                    s.pause(Duration::from_secs(60));
+                    continue;
+                }
+            },
+        };
+        if !l.step(&s.colours, &s.session) {
+            thread::sleep(Duration::from_millis(80));
+        }
+    }
 }
 
 /// Fetch wanted episodes first, then the rest of the queue politely.
@@ -509,8 +585,32 @@ fn announce(s: &Shared) {
     s.tell(update);
 }
 
-fn caption(s: &Shared, text: String) {
-    *s.caption.lock().unwrap() = (!text.is_empty()).then(|| (Instant::now(), text));
+fn caption(s: &Shared, lines: Vec<Vec<Word>>, sentences: Vec<Sentence>) {
+    for x in &sentences {
+        s.colours.note_sentence(x);
+    }
+    *s.caption.lock().unwrap() = (!lines.is_empty()).then(|| Caption {
+        since: Instant::now(),
+        lines,
+        sentences,
+    });
+}
+
+impl Caption {
+    fn spans(&self, colour: impl Fn(Key) -> Option<&'static str>) -> Vec<Span> {
+        let mut spans = Vec::new();
+        for (n, line) in self.lines.iter().enumerate() {
+            for (i, (t, w)) in line.iter().enumerate() {
+                let gap = if i > 0 { " " } else { "\n" };
+                if (n, i) != (0, 0) {
+                    add(&mut spans, gap, None);
+                }
+                let said = self.sentences.iter().rev().find(|x| x.from <= *t);
+                add(&mut spans, w, said.and_then(|x| colour(Key::Said(x.from))));
+            }
+        }
+        spans
+    }
 }
 
 fn listen(s: &Shared, recognizer: &Recognizer, all: &[Episode], want: &mpsc::Sender<Vec<Episode>>) {
@@ -521,7 +621,7 @@ fn listen(s: &Shared, recognizer: &Recognizer, all: &[Episode], want: &mpsc::Sen
         let Some(w) = window else {
             // Nothing more is coming that could change the last few words.
             if !steady.is_idle() && last_pass.elapsed() > Duration::from_millis(2500) && !steady.finish().is_empty() {
-                caption(s, steady.page());
+                caption(s, steady.lines().to_vec(), steady.sentences());
             }
             thread::sleep(Duration::from_millis(60));
             continue;
@@ -544,16 +644,14 @@ fn listen(s: &Shared, recognizer: &Recognizer, all: &[Episode], want: &mpsc::Sen
             CaptionMode::Steady => {
                 let timed: Vec<(f64, String)> = words.iter().map(|(t, x)| (w.start + t, x.clone())).collect();
                 if !steady.hear(&timed, w.end()).is_empty() {
-                    caption(s, steady.page());
+                    caption(s, steady.lines().to_vec(), steady.sentences());
                 }
             }
             CaptionMode::Fast => {
                 // The last few seconds, about two lines' worth.
                 let from = words.len().saturating_sub(14);
-                caption(
-                    s,
-                    words[from..].iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" "),
-                );
+                let timed: Vec<Word> = words.iter().map(|(t, x)| (w.start + t, x.clone())).collect();
+                caption(s, vec![timed[from..].to_vec()], sentences(&timed));
             }
         }
         if events.iter().any(|e| matches!(e, Event::Locked { .. })) {
@@ -591,7 +689,7 @@ fn play(s: &Shared, source: Source) -> Result<()> {
     let mut heard_any = false;
     let mut warned = false;
     let mut shown = Update::Subtitle {
-        text: None,
+        spans: Vec::new(),
         live: false,
     };
     while !s.stopping() {
@@ -654,21 +752,38 @@ fn play(s: &Shared, source: Source) -> Result<()> {
         let now = {
             let mut session = s.session();
             let paused = session.is_paused();
-            match session.current_group() {
-                Some(_) => Update::Subtitle {
-                    text: session.subtitle(0.05),
-                    live: false,
-                },
-                None => {
-                    let c = s.caption.lock().unwrap();
-                    let text = c
-                        .as_ref()
-                        .filter(|c| !paused && c.0.elapsed() < Duration::from_secs(4))
-                        .map(|c| c.1.clone());
-                    Update::Subtitle {
-                        live: text.is_some(),
-                        text,
+            let coloured = s.coloured.load(Ordering::Relaxed);
+            let colour = |k: Key| coloured.then(|| s.colours.get(k)).flatten();
+            let mut spans = Vec::new();
+            if session.current_group().is_some() {
+                for (i, l) in session.lines(0.05).iter().enumerate() {
+                    if i > 0 {
+                        add(&mut spans, "\n", None);
                     }
+                    s.colours.note_line(l);
+                    add(&mut spans, &l.text, colour(Key::Line(l.key.0, l.key.1, l.key.2)));
+                }
+                Update::Subtitle { spans, live: false }
+            } else {
+                let c = s.caption.lock().unwrap();
+                if let Some(c) = c
+                    .as_ref()
+                    .filter(|c| !paused && c.since.elapsed() < Duration::from_secs(4))
+                {
+                    spans = c.spans(colour);
+                    // The colour is usually a moment behind the words. Wait for
+                    // it rather than flash them in another colour first.
+                    if coloured
+                        && s.captions() == CaptionMode::Steady
+                        && c.since.elapsed() < Duration::from_millis(300)
+                        && spans.iter().any(|x| x.colour.is_none())
+                    {
+                        continue;
+                    }
+                }
+                Update::Subtitle {
+                    live: !spans.is_empty(),
+                    spans,
                 }
             }
         };
@@ -694,4 +809,42 @@ fn resampler(rate: u32) -> Result<Option<LinearResampler>> {
     LinearResampler::create(rate as i32, SAMPLE_RATE as i32)
         .map(Some)
         .context("cannot convert the audio format")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_captions_change_colour_with_the_speaker() {
+        let word = |t: f64, w: &str| (t, w.to_string());
+        let words = [
+            word(0.0, "Where"),
+            word(0.3, "is"),
+            word(0.6, "he?"),
+            word(1.2, "Gone."),
+        ];
+        let c = Caption {
+            since: Instant::now(),
+            lines: vec![words[..2].to_vec(), words[2..].to_vec()],
+            sentences: sentences(&words),
+        };
+        let spans = c.spans(|k| match k {
+            Key::Said(t) if t < 1.0 => Some("#aa0000"),
+            _ => None,
+        });
+        assert_eq!(
+            spans,
+            [
+                Span {
+                    text: "Where is\nhe? ".into(),
+                    colour: Some("#aa0000")
+                },
+                Span {
+                    text: "Gone.".into(),
+                    colour: None
+                }
+            ]
+        );
+    }
 }

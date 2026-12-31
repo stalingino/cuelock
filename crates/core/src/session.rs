@@ -51,6 +51,45 @@ pub enum Event {
     Resumed,
 }
 
+/// Text on screen that one person says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub text: String,
+    /// File, subtitle and part, so the same line is recognised again.
+    pub key: (DocId, usize, usize),
+    /// When it is said, in seconds of audio received.
+    pub from: f64,
+    pub to: f64,
+    /// False for sound effects and songs.
+    pub speech: bool,
+}
+
+/// Split a subtitle where dashes mark a change of speaker.
+fn speakers(text: &str) -> Vec<String> {
+    let dash = |l: &str| l.starts_with(['-', '–', '—', '‐']);
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.iter().filter(|l| dash(l)).count() == 0 || lines.len() < 2 {
+        return vec![text.to_string()];
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for l in lines {
+        match parts.last_mut() {
+            Some(p) if !dash(l) => {
+                p.push('\n');
+                p.push_str(l);
+            }
+            _ => parts.push(l.to_string()),
+        }
+    }
+    parts
+}
+
+/// Whether this is a song or a described sound rather than someone talking.
+fn is_sound(text: &str) -> bool {
+    let t = text.trim_start_matches(['-', '–', '—', '‐', ' ']).trim_end();
+    t.starts_with(['♪', '♫', '#']) || (t.starts_with(['[', '(']) && t.ends_with([']', ')']))
+}
+
 struct Group {
     label: String,
     episode: Option<Episode>,
@@ -202,6 +241,19 @@ impl Session {
             let over = self.audio.len().saturating_sub((KEEP * SAMPLE_RATE as f64) as usize);
             self.audio.drain(..over);
         }
+    }
+
+    /// Recent audio between two times, as much of it as there is.
+    pub fn audio(&self, from: f64, to: f64) -> Vec<f32> {
+        if self.paused.is_some() {
+            return Vec::new();
+        }
+        let at = |t: f64| {
+            let back = ((self.now() - t).max(0.0) * SAMPLE_RATE as f64) as usize;
+            self.audio.len().saturating_sub(back)
+        };
+        let (a, b) = (at(from), at(to));
+        self.audio.range(a..b.max(a)).copied().collect()
     }
 
     /// The next stretch of audio worth transcribing, if one is due.
@@ -419,7 +471,17 @@ impl Session {
 
     /// Text that belongs on screen now. `ahead` compensates for display delay.
     pub fn subtitle(&mut self, ahead: f64) -> Option<String> {
-        let doc = self.clock.as_ref()?.doc;
+        let lines = self.lines(ahead);
+        (!lines.is_empty()).then(|| lines.into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The same text, divided by speaker.
+    pub fn lines(&mut self, ahead: f64) -> Vec<Line> {
+        self.on_screen(ahead).unwrap_or_default()
+    }
+
+    fn on_screen(&mut self, ahead: f64) -> Option<Vec<Line>> {
+        let Clock { doc, rate, .. } = *self.clock.as_ref()?;
         let mut p = self.position()? + self.nudge + ahead;
         let g = &self.groups[self.docs[doc].group];
         let cues = match &g.display {
@@ -438,13 +500,62 @@ impl Session {
             None => &self.docs[doc].cues,
         };
         let upto = cues.partition_point(|c| c.start <= p);
-        let near = &cues[upto.saturating_sub(4)..upto];
+        let first = upto.saturating_sub(4);
+        let near = &cues[first..upto];
         // Lines that overlap for a moment are sloppy timing, not two speakers.
         let replaced = |i: usize| near[i + 1..].iter().any(|n| near[i].end - n.start < 0.6);
-        let on: Vec<&str> = (0..near.len())
-            .filter(|&i| p < near[i].end && !replaced(i))
-            .map(|i| near[i].text.as_str())
+        // Where the shown time `t` lies in the audio.
+        let now = self.paused.unwrap_or(self.now());
+        let heard = |t: f64| now + (t - (p - ahead)) / rate;
+        let mut lines = Vec::new();
+        for i in (0..near.len()).filter(|&i| p < near[i].end && !replaced(i)) {
+            let cue = &near[i];
+            let chars = cue.text.chars().count().max(1) as f64;
+            // Subtitles linger after the line ends; assume a natural pace.
+            let spoken = (cue.end - cue.start).min(chars / 12.0 + 0.4);
+            let mut at = cue.start;
+            for (n, text) in speakers(&cue.text).into_iter().enumerate() {
+                let end = at + spoken * text.chars().count() as f64 / chars;
+                lines.push(Line {
+                    key: (doc, first + i, n),
+                    from: heard(at),
+                    to: heard(end),
+                    speech: !is_sound(&text),
+                    text,
+                });
+                at = end;
+            }
+        }
+        Some(lines)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashes_split_speakers() {
+        assert_eq!(speakers("- Who's there?\n- Me."), ["- Who's there?", "- Me."]);
+        assert_eq!(speakers("-Come in, sit\ndown.\n-No."), ["-Come in, sit\ndown.", "-No."]);
+        assert_eq!(speakers("Who's there?\n- Me."), ["Who's there?", "- Me."]);
+        assert_eq!(speakers("One long\nsentence"), ["One long\nsentence"]);
+        assert_eq!(speakers("- Alone"), ["- Alone"]);
+        assert!(is_sound("- [door slams]") && is_sound("♪ la la ♪"));
+        assert!(!is_sound("(John) Come in."));
+    }
+
+    #[test]
+    fn recent_audio_is_found_by_time() {
+        let mut s = Session::new();
+        let ramp: Vec<f32> = (0..20 * SAMPLE_RATE)
+            .map(|i| 0.1 + i as f32 / SAMPLE_RATE as f32)
             .collect();
-        (!on.is_empty()).then(|| on.join("\n"))
+        s.push_audio(&ramp);
+        let a = s.audio(15.0, 16.0);
+        assert_eq!(a.len(), SAMPLE_RATE);
+        assert!((a[0] - 15.1).abs() < 0.01, "{}", a[0]);
+        assert_eq!(s.audio(0.0, 1.0).len(), 0, "too old");
+        assert_eq!(s.audio(19.5, 25.0).len(), SAMPLE_RATE / 2);
     }
 }

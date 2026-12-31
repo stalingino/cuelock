@@ -10,7 +10,7 @@ use cuelock_engine::{
 };
 use jni::{
     objects::{JClass, JObject, JShortArray, JString, JValue},
-    sys::{jdouble, jint, jlong, jstring},
+    sys::{jboolean, jdouble, jint, jlong, jstring},
     JNIEnv,
 };
 use serde::Deserialize;
@@ -34,6 +34,7 @@ struct Start {
     spoken: String,
     show: String,
     captions: CaptionMode,
+    colours: bool,
     microphone: bool,
 }
 
@@ -94,6 +95,7 @@ pub extern "system" fn Java_io_github_stalingino_cuelock_Native_start(
             spoken: language::find(&r.spoken).context("unknown language")?,
             show: language::find(&r.show).context("unknown language")?,
             captions: r.captions,
+            colours: r.colours,
         };
         let vm = env.get_java_vm()?;
         let listener = env.new_global_ref(&listener)?;
@@ -176,6 +178,19 @@ pub extern "system" fn Java_io_github_stalingino_cuelock_Native_captions(
     // SAFETY: called on the main thread, as is `stop`.
     if let (Some(h), Some(mode)) = (unsafe { borrow(handle) }, mode) {
         h.live.set_captions(mode);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_stalingino_cuelock_Native_colours(
+    _: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    on: jboolean,
+) {
+    // SAFETY: called on the main thread, as is `stop`.
+    if let Some(h) = unsafe { borrow(handle) } {
+        h.live.set_colours(on != 0);
     }
 }
 

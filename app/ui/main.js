@@ -3,7 +3,7 @@ const { emitTo, listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
 // Preferences survive restarts; losing them is harmless.
-const prefs = { spoken: "en", show: "en", captions: "steady", size: 34, raise: 8 };
+const prefs = { spoken: "en", show: "en", captions: "steady", colours: true, size: 34, raise: 8 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("prefs"))); } catch {}
 // Older versions stored on or off.
 if (typeof prefs.captions !== "string") prefs.captions = prefs.captions ? "steady" : "off";
@@ -95,7 +95,7 @@ async function start() {
       title: picked, files,
       season: series ? found.season : null,
       episode: series ? found.episode : null,
-      spoken: prefs.spoken, show: prefs.show, captions: prefs.captions,
+      spoken: prefs.spoken, show: prefs.show, captions: prefs.captions, colours: prefs.colours,
     } });
     state("Starting", "");
     $("notice").hidden = true;
@@ -175,6 +175,17 @@ for (const c of captions) {
     for (const other of captions) other.value = c.value;
     save();
     invoke("captions", { mode: c.value });
+  };
+}
+
+const colours = document.querySelectorAll("input.colours");
+for (const c of colours) {
+  c.checked = prefs.colours;
+  c.onchange = () => {
+    prefs.colours = c.checked;
+    for (const other of colours) other.checked = c.checked;
+    save();
+    invoke("colours", { on: c.checked });
   };
 }
 

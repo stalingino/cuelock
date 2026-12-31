@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioGroup
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.text.Editable
 import android.text.TextWatcher
@@ -55,6 +56,9 @@ class MainActivity : Activity() {
     private var captions: String
         get() = prefs.getString("captionMode", null) ?: "steady"
         set(mode) = prefs.edit().putString("captionMode", mode).apply()
+    private var colours: Boolean
+        get() = prefs.getBoolean("colours", true)
+        set(on) = prefs.edit().putBoolean("colours", on).apply()
     private val search = Runnable { search() }
     private val tick = object : Runnable {
         override fun run() {
@@ -116,6 +120,17 @@ class MainActivity : Activity() {
                     captions = mode
                     for (other in CAPTION_PICKERS) at<Spinner>(other).setSelection(i)
                     Status.setCaptions?.invoke(mode)
+                }
+            }
+        }
+        for (id in COLOUR_SWITCHES) {
+            at<Switch>(id).apply {
+                isChecked = colours
+                setOnCheckedChangeListener { _, on ->
+                    if (on == colours) return@setOnCheckedChangeListener
+                    colours = on
+                    for (other in COLOUR_SWITCHES) at<Switch>(other).isChecked = on
+                    Status.setColours?.invoke(on)
                 }
             }
         }
@@ -303,6 +318,7 @@ class MainActivity : Activity() {
             .put("spoken", (at<Spinner>(R.id.spoken).selectedItem as Language).code)
             .put("show", (at<Spinner>(R.id.show).selectedItem as Language).code)
             .put("captions", captions)
+            .put("colours", colours)
             .put("microphone", microphone)
         CaptionService.start(this, request, consent)
     }
@@ -392,6 +408,7 @@ class MainActivity : Activity() {
             "fast" to "Fast: sooner, but gets corrected",
             "off" to "Off",
         )
+        val COLOUR_SWITCHES = listOf(R.id.colours, R.id.colours_now)
         val CAPTION_PICKERS = listOf(R.id.captions, R.id.captions_now)
         const val OVERLAY = 1
         const val CAPTURE = 2

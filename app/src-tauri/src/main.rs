@@ -85,6 +85,7 @@ struct Start {
     spoken: String,
     show: String,
     captions: CaptionMode,
+    colours: bool,
 }
 
 #[tauri::command]
@@ -98,6 +99,7 @@ fn start(app: AppHandle, state: State<App>, args: Start) -> Result<(), String> {
         spoken: lang(&args.spoken)?,
         show: lang(&args.show)?,
         captions: args.captions,
+        colours: args.colours,
     };
     let run = state.run.fetch_add(1, Ordering::SeqCst) + 1;
     retire(state.live.lock().unwrap().take());
@@ -165,6 +167,13 @@ fn captions(state: State<App>, mode: CaptionMode) {
     }
 }
 
+#[tauri::command]
+fn colours(state: State<App>, on: bool) {
+    if let Some(l) = state.live.lock().unwrap().as_ref() {
+        l.set_colours(on);
+    }
+}
+
 /// Across the bottom of whichever screen the main window is on.
 fn place_overlay(overlay: &WebviewWindow, main: &WebviewWindow) {
     let Some(m) = main
@@ -225,7 +234,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
-            languages, find, pick_files, start, stop, nudge, captions
+            languages, find, pick_files, start, stop, nudge, captions, colours
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
