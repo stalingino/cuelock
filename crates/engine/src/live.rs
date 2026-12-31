@@ -73,6 +73,9 @@ type Report = Arc<dyn Fn(Update) + Send + Sync>;
 struct Shared {
     session: Mutex<Session>,
     stop: AtomicBool,
+    /// The user ended it, so whatever failed on the way down is not news.
+    cancelled: AtomicBool,
+    no_audio: AtomicBool,
     caption: Mutex<Option<(Instant, String)>>,
     report: Report,
 }
@@ -105,6 +108,8 @@ impl Live {
         let shared = Arc::new(Shared {
             session: Mutex::new(Session::new()),
             stop: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            no_audio: AtomicBool::new(false),
             caption: Mutex::new(None),
             report: Arc::new(report),
         });
@@ -112,7 +117,7 @@ impl Live {
         let main = thread::spawn(move || {
             let error = run(&s, req, source)
                 .err()
-                .filter(|_| !s.stopping())
+                .filter(|_| !s.cancelled.load(Ordering::Relaxed))
                 .map(|e| format!("{e:#}"));
             s.stop.store(true, Ordering::Relaxed);
             s.tell(Update::Subtitle {
@@ -143,6 +148,7 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
+        self.shared.cancelled.store(true, Ordering::Relaxed);
         self.shared.stop.store(true, Ordering::Relaxed);
         if let Some(h) = self.main.take() {
             let _ = h.join();
@@ -375,6 +381,7 @@ fn announce(s: &Shared) {
             position: session.position().unwrap_or(0.0),
             speed: session.rate().unwrap_or(1.0),
         },
+        _ if s.no_audio.load(Ordering::Relaxed) => Update::NoAudio,
         _ => Update::Listening {
             episodes: session.group_count(),
         },
@@ -467,6 +474,7 @@ fn play(s: &Shared, source: Source) -> Result<()> {
                 last_sound = Instant::now();
                 heard_any = true;
                 if std::mem::take(&mut warned) {
+                    s.no_audio.store(false, Ordering::Relaxed);
                     announce(s);
                 }
             }
@@ -478,6 +486,7 @@ fn play(s: &Shared, source: Source) -> Result<()> {
         }
         if !warned && !heard_any && last_sound.elapsed() > Duration::from_secs(8) {
             warned = true;
+            s.no_audio.store(true, Ordering::Relaxed);
             s.tell(Update::NoAudio);
         }
         if last_check.elapsed() > Duration::from_secs(2) {

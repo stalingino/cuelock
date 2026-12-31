@@ -1,0 +1,92 @@
+# Cuelock
+
+Subtitles that follow whatever your computer is playing.
+
+Tell Cuelock what you are watching. It finds the subtitles, listens to the sound to work out where you are, and floats the right line over the video. Pause, skip, or let the next episode start, and it keeps up. It works with any player, including browsers, because it only needs to hear the audio.
+
+## Install
+
+**macOS** (14.6 or later) and **Linux** (x64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/stalingino/cuelock/main/install.sh | sh
+```
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/stalingino/cuelock/main/install.ps1 | iex
+```
+
+You need no account, API key or audio driver. The speech model (670 MB) downloads once, the first time you press Start. macOS then asks to let Cuelock record system audio; after allowing it, press Stop and Start if nothing happens.
+
+You can also download from [Releases](https://github.com/stalingino/cuelock/releases). The builds are not signed with a paid certificate, so a browser download triggers a warning on macOS (System Settings > Privacy & Security > Open Anyway) and Windows (More info > Run anyway).
+
+## Use
+
+1. Type a title: `Severance S2E3`, `Inception 2010`, or just `Severance` to have the episode worked out for you.
+2. Press Start and play your video.
+3. After about ten seconds of dialogue, the subtitles lock on.
+
+Until then you see live captions in yellow, straight from the speech model. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves Cuelock running in the menu bar or tray; on Linux it quits.
+
+There is also a `cuelock` command-line tool in Releases that prints the subtitles in a terminal.
+
+## How it works
+
+```
+system audio ─► speech model ─► heard words + times ─┐
+                                                     ├─► position ─► clock ─► overlay
+title ─► subtitle files for this and next episodes ──┘
+```
+
+- **Matching.** Each heard word votes for "subtitle time minus audio time", weighted by how rare the word is. Misheard words scatter; the true position collects many votes at one offset. A lock needs a clear win over every other position in every loaded episode.
+- **Tracking.** A clock runs between checks, which happen every four seconds. It handles pauses (players go fully silent), jumps, faster playback, and files timed for another frame rate.
+- **Episodes.** The next two episodes load in the background and compete in the same vote. If dialogue starts matching the next one, Cuelock switches. A "previously on" recap counts as the new episode.
+- **Speech models.** [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) for 25 European languages, chosen for its accurate word timings, and Whisper Small for the rest. Both run on the CPU through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+
+## Accuracy
+
+Measured with `crates/engine/examples/replay.rs` on LibriSpeech test-clean: real speakers over a synthetic music bed and noise, against subtitles with 15% of words removed and timing jitter added.
+
+| | |
+|---|---|
+| Time to lock, from a cold start, jump or episode change | 7 to 11 s of audio |
+| Resume after a pause | immediate |
+| Typical position error once locked | about 0.1 s (0.2 s in the worst clip) |
+| False locks in 200 s of unrelated speech | 0 |
+
+This is read speech. Films with shouting, overlap and loud effects will take longer.
+
+## Limits
+
+- **Languages outside Parakeet's 25, such as Hindi and Tamil, are experimental.** Matching needs subtitles in the spoken language, and those are often missing. Cuelock then translates the speech to English to match English subtitles, which failed to hold sync in testing.
+- When you read a different language than you hear, the two files are lined up by timing. Loosely timed translations can be off by a moment.
+- Stretches without dialogue give it nothing to check. After a skip it waits for the next few lines.
+- On Linux the overlay needs X11, or a Wayland desktop that allows windows to stay on top.
+
+## Privacy
+
+Audio is processed on your computer and is never saved or sent. Cuelock contacts Cinemeta and the OpenSubtitles add-on (both run by Stremio) with the title you search for, the subtitle host to download files, and Hugging Face to fetch the speech model. Subtitles are cached on your computer.
+
+## Build
+
+Needs Rust and Node 22. On Linux, also install the packages listed in `.github/workflows/build.yml`.
+
+```sh
+cargo test                      # matching, tracking and simulated playback
+cargo run --release -p cuelock-engine -- "Severance S1E1"
+cd app && npm ci && npx tauri build
+```
+
+| Folder | |
+|---|---|
+| `crates/core` | Matching and tracking. No audio or network, fully testable. |
+| `crates/engine` | Audio capture, speech, subtitle lookup, command-line tool. |
+| `app` | Desktop app (Tauri). |
+
+Pushing a tag like `v0.1.0` builds every platform and publishes a release.
+
+## Credits
+
+Code is [MIT](LICENSE). Parakeet TDT 0.6B v3 is by NVIDIA, licensed CC BY 4.0. Whisper is by OpenAI, MIT. Subtitles come from the OpenSubtitles community and belong to their authors.
