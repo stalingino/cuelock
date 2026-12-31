@@ -5,7 +5,7 @@ use crate::{language::Language, models::data_dir, net};
 use anyhow::{bail, Result};
 use cuelock_core::{srt, Cue, Episode, Query};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 const META: &str = "https://v3-cinemeta.strem.io";
 const SUBS: &str = "https://opensubtitles-v3.strem.io";
@@ -98,39 +98,79 @@ pub struct Files {
     pub show: Option<Vec<Cue>>,
 }
 
-pub fn fetch(t: &Title, ep: Option<Episode>, spoken: &Language, show: &Language) -> Result<Files> {
+/// Look up and download the files for one film or episode. `background` lookups
+/// take one version each and leave gaps, to go easy on a free service.
+pub fn fetch(t: &Title, ep: Option<Episode>, spoken: &Language, show: &Language, background: bool) -> Result<Files> {
+    let versions = if background { 1 } else { 3 };
+    let gap = Duration::from_millis(if background { 1500 } else { 150 });
     let path = match ep {
         Some(e) => format!("series/{}:{}:{}", t.id, e.season, e.number),
         None => format!("movie/{}", t.id),
     };
-    let v = net::get_json(&format!("{SUBS}/subtitles/{path}.json"))?;
+    let v = listing(&path, gap)?;
     let all: Vec<&serde_json::Value> = v["subtitles"].as_array().into_iter().flatten().collect();
-    let load = |lang: &Language, limit: usize| -> Vec<Vec<Cue>> {
-        all.iter()
+    let load = |lang: &Language, limit: usize| -> Result<Vec<Vec<Cue>>> {
+        let mut out = Vec::new();
+        for s in all
+            .iter()
             .filter(|s| s["lang"].as_str().is_some_and(|c| lang.subs.contains(&c)))
-            .filter_map(|s| {
-                let cues = download(s["id"].as_str()?, s["url"].as_str()?).ok()?;
+        {
+            let (Some(id), Some(url)) = (s["id"].as_str(), s["url"].as_str()) else {
+                continue;
+            };
+            match download(id, url, gap) {
                 // Skip trailers, "forced" files and credits-only uploads.
-                (cues.len() >= 40).then_some(cues)
-            })
-            .take(limit)
-            .collect()
+                Ok(cues) if cues.len() >= 40 => out.push(cues),
+                // Being told to wait is no reason to think there are no files.
+                Err(e) if out.is_empty() && e.is::<net::Busy>() => return Err(e),
+                _ => {}
+            }
+            if out.len() == limit {
+                break;
+            }
+        }
+        Ok(out)
     };
     let mut files = Files {
-        spoken: load(spoken, 3),
+        spoken: load(spoken, versions)?,
         ..Default::default()
     };
     if files.spoken.is_empty() && spoken.code != "en" {
-        files.english = load(crate::language::find("en").unwrap(), 3);
+        files.english = load(crate::language::find("en").unwrap(), versions)?;
     }
     let matched_in = if files.spoken.is_empty() { "en" } else { spoken.code };
     if show.code != matched_in {
-        files.show = load(show, 1).pop();
+        files.show = load(show, 1)?.pop();
     }
     Ok(files)
 }
 
-fn download(id: &str, url: &str) -> Result<Vec<Cue>> {
+/// Which files exist, remembered for a day.
+fn listing(path: &str, gap: Duration) -> Result<serde_json::Value> {
+    let cached = data_dir()
+        .join("listings")
+        .join(format!("{}.json", path.replace(['/', ':'], "_")));
+    let fresh = fs::metadata(&cached)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < Duration::from_secs(24 * 3600)));
+    if fresh {
+        if let Some(v) = fs::read(&cached).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            return Ok(v);
+        }
+    }
+    std::thread::sleep(gap);
+    let v = net::get_json(&format!("{SUBS}/subtitles/{path}.json"))?;
+    // An empty answer may just be too early; ask again next time.
+    if v["subtitles"].as_array().is_some_and(|a| !a.is_empty()) {
+        if let Some(dir) = cached.parent() {
+            let _ = fs::create_dir_all(dir);
+            let _ = fs::write(&cached, v.to_string());
+        }
+    }
+    Ok(v)
+}
+
+fn download(id: &str, url: &str, gap: Duration) -> Result<Vec<Cue>> {
     let dir = data_dir().join("subtitles");
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let cached = dir.join(format!("{safe}.srt"));
@@ -140,6 +180,7 @@ fn download(id: &str, url: &str) -> Result<Vec<Cue>> {
     if !url.starts_with("https://") {
         bail!("refusing a non-https subtitle link");
     }
+    std::thread::sleep(gap);
     let s = net::get_text(url)?;
     let cues = srt::parse(&s);
     if !cues.is_empty() {

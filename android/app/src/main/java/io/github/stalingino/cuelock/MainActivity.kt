@@ -340,7 +340,8 @@ class MainActivity : Activity() {
             "downloading" -> "Getting ready" to
                 "Downloading the speech model, one time only: ${u.getLong("done") / 1_000_000} of ${u.getLong("total") / 1_000_000} MB"
             "preparing" -> "Getting ready" to u.getString("detail")
-            "listening" -> "Listening" to "Waiting for enough dialogue to find your place. This usually takes about ten seconds of speech."
+            "listening" -> if (u.getInt("episodes") == 0) "Live captions" to "There is no subtitle file to match, so this is speech recognition."
+            else "Listening" to "Waiting for enough dialogue to find your place. This usually takes about ten seconds of speech."
             "paused" -> "Paused" to "Subtitles continue when the sound does."
             "noAudio" -> "No sound yet" to "Play something. If it is already playing, that app blocks audio capture, as Netflix and Prime Video do. Stop, choose the microphone, and play through the speaker."
             "synced" -> "In sync" to u.getString("label") + ", " + time(Status.position()) +

@@ -32,7 +32,7 @@ case "$(uname -s)" in
     osascript -e 'if application id "io.github.stalingino.cuelock" is running then tell application id "io.github.stalingino.cuelock" to quit' >/dev/null 2>&1 || true
     rm -rf "$dest/Cuelock.app"
     mv "$tmp/Cuelock.app" "$dest/"
-    say "Installed in $dest. Opening Cuelock; it lives in the menu bar."
+    say "Installed in $dest. Opening Cuelock."
     open "$dest/Cuelock.app"
     ;;
   Linux)

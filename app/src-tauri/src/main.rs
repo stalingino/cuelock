@@ -221,10 +221,6 @@ fn main() {
             languages, find, pick_files, start, stop, nudge
         ])
         .setup(|app| {
-            // Without a Dock icon macOS lets our overlay sit over full-screen apps.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
             #[cfg(target_os = "macos")]
             if let Some(o) = app.get_webview_window("overlay") {
                 float_above_everything(&o);
@@ -273,6 +269,13 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("could not start Cuelock");
+        .build(tauri::generate_context!())
+        .expect("could not start Cuelock")
+        .run(|_app, _event| {
+            // Clicking the Dock icon brings back a closed settings window.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_main(_app);
+            }
+        });
 }

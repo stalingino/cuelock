@@ -5,10 +5,11 @@ use crate::{
     asr::{self, Recognizer, Task},
     capture::Capture,
     language::Language,
+    net::Busy,
     subtitles::{self, Title},
 };
 use anyhow::{bail, Context, Result};
-use cuelock_core::{Episode, Event, Session, SAMPLE_RATE};
+use cuelock_core::{title::resolve, Episode, Event, Session, SAMPLE_RATE};
 use serde::Serialize;
 use sherpa_onnx::LinearResampler;
 use std::{
@@ -86,6 +87,12 @@ impl Shared {
     }
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+    fn pause(&self, d: Duration) {
+        let until = Instant::now() + d;
+        while Instant::now() < until && !self.stopping() {
+            thread::sleep(Duration::from_millis(100));
+        }
     }
     fn tell(&self, u: Update) {
         (self.report)(u)
@@ -175,6 +182,8 @@ struct Library {
     /// Set by the first files found; the recogniser is loaded to suit.
     translate: Option<bool>,
     warned: bool,
+    /// Working ahead while already listening: slower, and without a status.
+    background: bool,
 }
 
 impl Library {
@@ -184,10 +193,12 @@ impl Library {
             return Ok(false);
         }
         let label = ep.map_or(t.name.clone(), |e| format!("{} {e}", t.name));
-        s.tell(Update::Preparing {
-            detail: format!("Finding subtitles for {label}"),
-        });
-        let files = subtitles::fetch(&t, ep, self.spoken, self.show).inspect_err(|_| {
+        if !self.background {
+            s.tell(Update::Preparing {
+                detail: format!("Finding subtitles for {label}"),
+            });
+        }
+        let files = subtitles::fetch(&t, ep, self.spoken, self.show, self.background).inspect_err(|_| {
             self.tried.remove(&ep); // Allow a retry after a network error.
         })?;
         let translate = files.spoken.is_empty();
@@ -230,6 +241,7 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
         loaded: 0,
         translate: None,
         warned: false,
+        background: false,
     };
 
     let mut groups: BTreeMap<(Option<Episode>, String), usize> = BTreeMap::new();
@@ -244,6 +256,7 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
 
     // What to load now, and what to work through in the background.
     let mut queue: Vec<Option<Episode>> = Vec::new();
+    let mut near = None;
     if let Some(t) = &req.title {
         if t.series {
             lib.all = subtitles::episodes(t)?;
@@ -253,15 +266,27 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
                 .copied()
                 .filter(|e| req.season.is_none_or(|x| x == e.season))
                 .collect();
-            match req
+            let asked = req
                 .season
                 .zip(req.episode)
-                .map(|(season, number)| Episode { season, number })
-            {
+                .map(|(season, number)| Episode { season, number });
+            near = asked.and_then(|a| resolve(&lib.all, a));
+            match (asked, near) {
+                (Some(a), Some(e)) if a != e => s.tell(Update::Notice {
+                    text: format!("Episode {} counted from the start is {e}, so using that", a.number),
+                }),
+                (Some(a), None) => s.tell(Update::Notice {
+                    text: format!("{} has no {a}, so checking every episode it could be", t.name),
+                }),
+                _ => {}
+            }
+            match near {
                 Some(e) => {
                     queue.push(Some(e));
                     queue.extend(lib.after(e, 1).into_iter().map(Some));
                 }
+                // No such season either: go through the whole show.
+                None if wanted.is_empty() => queue.extend(lib.all.iter().copied().map(Some)),
                 None => queue.extend(wanted.into_iter().map(Some)),
             }
         } else {
@@ -273,20 +298,43 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
                 return Ok(());
             }
             match queue.pop() {
-                Some(ep) => {
-                    lib.load(s, ep)?;
+                Some(ep) => match lib.load(s, ep) {
+                    Ok(false) if ep.is_some() && ep == near => s.tell(Update::Notice {
+                        text: format!("No subtitles found for {} {}", t.name, near.unwrap()),
+                    }),
+                    Ok(_) => {}
+                    Err(e) => {
+                        let wait = e.downcast_ref::<Busy>().map(|b| b.wait);
+                        let Some(wait) = wait else { return Err(e) };
+                        s.tell(Update::Preparing { detail: sentence(&e) });
+                        s.pause(wait);
+                        queue.push(ep);
+                    }
+                },
+                None if req.captions => {
+                    s.tell(Update::Notice {
+                        text: format!(
+                            "{}. Showing live captions instead",
+                            nothing_found(&t.name, near, req.spoken)
+                        ),
+                    });
+                    break;
                 }
-                None => bail!("no subtitles found for {} in {} or English", t.name, req.spoken.name),
+                None => bail!(nothing_found(&t.name, near, req.spoken)),
             }
         }
     }
-    if lib.loaded == 0 {
+    if lib.loaded == 0 && (req.title.is_none() || !req.captions) {
         bail!("choose a title or a subtitle file");
     }
+    s.session().always_listen = req.captions;
 
-    let translate = lib.translate.unwrap_or(false);
+    // With no file at all, caption in English if that is what was asked for.
+    let translate = lib
+        .translate
+        .unwrap_or(req.show.code == "en" && req.spoken.code != "en");
     let task = || if translate { Task::Translate } else { Task::Transcribe };
-    if translate {
+    if translate && lib.loaded > 0 {
         s.session().cautious = true;
         s.tell(Update::Notice {
             text: format!(
@@ -324,7 +372,7 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
     };
     let librarian = {
         let s = s.clone();
-        let near = req.season.zip(req.episode);
+        lib.background = true;
         thread::spawn(move || stock(&s, lib, queue, near, &want_rx))
     };
     let result = play(s, source);
@@ -339,22 +387,33 @@ fn stock(
     s: &Shared,
     mut lib: Library,
     mut queue: Vec<Option<Episode>>,
-    near: Option<(u32, u32)>,
+    near: Option<Episode>,
     want: &Receiver<Vec<Episode>>,
 ) {
     let started = Instant::now();
     let mut widened = near.is_none();
+    let mut hinted = false;
+    let mut busy = false;
+    let mut resume = Instant::now();
     while !s.stopping() {
         match want.recv_timeout(Duration::from_millis(400)) {
             Ok(eps) => queue.extend(eps.into_iter().rev().map(Some)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        if !hinted && started.elapsed() > Duration::from_secs(90) {
+            hinted = true;
+            if s.session().current_group().is_none() && !s.no_audio.load(Ordering::Relaxed) {
+                s.tell(Update::Notice {
+                    text: format!("No match yet. Is the dialogue really in {}?", lib.spoken.name),
+                });
+            }
+        }
         // The episode number may have been wrong: try the rest of the season.
         if !widened && started.elapsed() > Duration::from_secs(45) {
             widened = true;
             if s.session().current_group().is_none() {
-                let season = near.map(|n| n.0);
+                let season = near.map(|n| n.season);
                 queue.extend(
                     lib.all
                         .iter()
@@ -369,15 +428,38 @@ fn stock(
         if s.session().current_group().is_some() && queue.len() > 2 {
             queue.drain(..queue.len() - 2);
         }
+        if Instant::now() < resume {
+            continue;
+        }
         if let Some(ep) = queue.pop() {
-            if let Err(e) = lib.load(s, ep) {
-                s.tell(Update::Notice { text: format!("{e:#}") });
-                thread::sleep(Duration::from_secs(3));
-                queue.push(ep);
+            match lib.load(s, ep) {
+                Ok(_) if std::mem::take(&mut busy) => s.tell(Update::Notice { text: String::new() }),
+                Ok(_) => {}
+                Err(e) => {
+                    busy = true;
+                    s.tell(Update::Notice { text: sentence(&e) });
+                    let wait = e.downcast_ref::<Busy>().map_or(Duration::from_secs(15), |b| b.wait);
+                    resume = Instant::now() + wait;
+                    queue.push(ep);
+                }
             }
             announce(s);
         }
     }
+}
+
+fn nothing_found(title: &str, ep: Option<Episode>, spoken: &Language) -> String {
+    let what = ep.map_or(title.to_string(), |e| format!("{title} {e}"));
+    match spoken.code {
+        "en" => format!("No English subtitles exist for {what}"),
+        _ => format!("No {} or English subtitles exist for {what}", spoken.name),
+    }
+}
+
+fn sentence(e: &anyhow::Error) -> String {
+    let s = format!("{e:#}");
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 fn announce(s: &Shared) {

@@ -110,6 +110,7 @@ fn main() -> Result<()> {
         ),
         Update::Paused => eprintln!("[paused]"),
         Update::NoAudio => eprintln!("[no sound yet: is something playing, and is system audio recording allowed?]"),
+        Update::Notice { text } if text.is_empty() => {}
         Update::Notice { text } => eprintln!("[{text}]"),
         Update::Stopped { error } => {
             if let Some(e) = error {

@@ -26,11 +26,11 @@ You can also download from [Releases](https://github.com/stalingino/cuelock/rele
 
 ## Use
 
-1. Type a title: `Severance S2E3`, `Inception 2010`, or just `Severance` to have the episode worked out for you.
+1. Type a title: `Severance S2E3`, `Inception 2010`, or just `Severance` to have the episode worked out for you. Shows numbered straight through work too: `Bleach S01E115` is understood as S06E06.
 2. Press Start and play your video.
 3. After about ten seconds of dialogue, the subtitles lock on.
 
-Until then you see live captions in yellow, straight from the speech model. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves Cuelock running in the menu bar or tray; on Linux it quits.
+Until then you see live captions in yellow, straight from the speech model. If subtitles feel early or late, use the Timing buttons, or Alt+Shift+Period (earlier) and Alt+Shift+Comma (later). Closing the window leaves the subtitles running; click Cuelock in the Dock (macOS) or tray (Windows) to get the settings back. On Linux, closing the window quits.
 
 There is also a `cuelock` command-line tool in Releases that prints the subtitles in a terminal.
 
@@ -74,6 +74,7 @@ This is read speech. Films with shouting, overlap and loud effects will take lon
 - With the microphone, a pause is only noticed when expected dialogue goes missing, so a line or two may still appear after you pause.
 - **Languages outside Parakeet's 25, such as Hindi and Tamil, are experimental.** Matching needs subtitles in the spoken language, and those are often missing. Cuelock then translates the speech to English to match English subtitles, which failed to hold sync in testing.
 - When you read a different language than you hear, the two files are lined up by timing. Loosely timed translations can be off by a moment.
+- Subtitles come from what volunteers upload, so some shows have gaps. Where there is no file, you get live captions only.
 - Stretches without dialogue give it nothing to check. After a skip it waits for the next few lines.
 - On Linux the overlay needs X11, or a Wayland desktop that allows windows to stay on top.
 

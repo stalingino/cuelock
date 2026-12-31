@@ -12,6 +12,25 @@ impl std::fmt::Display for Episode {
     }
 }
 
+/// Find the episode someone means in a show's ordered episode list.
+///
+/// Long-running shows are often numbered straight through: Bleach "S01E115"
+/// is the 115th episode, listed as S06E06.
+pub fn resolve(list: &[Episode], wanted: Episode) -> Option<Episode> {
+    if list.contains(&wanted) {
+        return Some(wanted);
+    }
+    let last = list
+        .iter()
+        .filter(|e| e.season == wanted.season)
+        .map(|e| e.number)
+        .max()?;
+    if wanted.number <= last {
+        return None;
+    }
+    list.get(wanted.number as usize - 1).copied()
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Query {
     pub title: String,
@@ -100,6 +119,20 @@ mod tests {
     fn p(s: &str) -> (String, Option<u32>, Option<u32>, Option<u32>) {
         let q = Query::parse(s);
         (q.title, q.year, q.season, q.episode)
+    }
+
+    #[test]
+    fn counts_straight_through_when_the_season_is_too_short() {
+        let list: Vec<Episode> = [(1, 20), (2, 21), (3, 22), (4, 28), (5, 18), (6, 22)]
+            .iter()
+            .flat_map(|&(season, n)| (1..=n).map(move |number| Episode { season, number }))
+            .collect();
+        let at = |season, number| resolve(&list, Episode { season, number }).map(|e| (e.season, e.number));
+        assert_eq!(at(1, 115), Some((6, 6)));
+        assert_eq!(at(1, 20), Some((1, 20)));
+        assert_eq!(at(6, 6), Some((6, 6)));
+        assert_eq!(at(1, 500), None);
+        assert_eq!(at(9, 1), None);
     }
 
     #[test]

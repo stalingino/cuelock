@@ -85,6 +85,8 @@ pub struct Session {
     /// Audio comes from a microphone. A paused film then sounds like a quiet
     /// room instead of digital silence, so missing dialogue is the only clue.
     pub ambient: bool,
+    /// Hand out audio even with no subtitles loaded, for live captions.
+    pub always_listen: bool,
     absent: u32,
 }
 
@@ -195,7 +197,7 @@ impl Session {
 
     /// The next stretch of audio worth transcribing, if one is due.
     pub fn next_window(&mut self) -> Option<Window> {
-        if self.paused.is_some() || self.index.is_empty() {
+        if self.paused.is_some() || (self.index.is_empty() && !self.always_listen) {
             return None;
         }
         let have = self.audio.len() as f64 / SAMPLE_RATE as f64;

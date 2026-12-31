@@ -130,7 +130,9 @@ listen("update", ({ payload: u }) => {
     case "downloading":
       return state("Getting ready", `Downloading the speech model, one time only: ${Math.round(u.done / 1e6)} of ${Math.round(u.total / 1e6)} MB`, { progress: u.done / u.total });
     case "preparing": return state("Getting ready", u.detail);
-    case "listening": return state("Listening", "Waiting for enough dialogue to find your place. This usually takes about ten seconds of speech.");
+    case "listening":
+      if (!u.episodes) return state("Live captions", "There is no subtitle file to match, so this is speech recognition.");
+      return state("Listening", "Waiting for enough dialogue to find your place. This usually takes about ten seconds of speech.");
     case "paused": return state("Paused", "Subtitles continue when the sound does.");
     case "noAudio": return state("No sound yet", "Play something. If it is already playing, allow Cuelock to record system audio in your privacy settings, then start again.");
     case "synced": {
@@ -146,7 +148,7 @@ listen("update", ({ payload: u }) => {
     }
     case "notice":
       $("notice").textContent = u.text;
-      $("notice").hidden = false;
+      $("notice").hidden = !u.text;
       return;
     case "stopped":
       clearInterval(clock);

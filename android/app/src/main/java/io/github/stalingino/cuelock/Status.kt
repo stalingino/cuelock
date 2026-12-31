@@ -33,7 +33,7 @@ object Status {
 
     fun update(u: JSONObject) {
         if (u.getString("kind") == "notice") {
-            notice = u.getString("text")
+            notice = u.getString("text").ifEmpty { null }
         } else {
             state = u
             since = SystemClock.elapsedRealtime()
