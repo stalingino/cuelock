@@ -25,12 +25,10 @@ case "$(uname -s)" in
     if [ "$major" -lt 14 ] || { [ "$major" -eq 14 ] && [ "$minor" -lt 6 ]; }; then
       die "Cuelock needs macOS 14.6 or later. This Mac has $ver."
     fi
-    # Under Rosetta uname reports x86_64, so ask the hardware.
-    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then arch=arm64; else arch=x64; fi
-    fetch "Cuelock-macos-$arch.tar.gz"
+    fetch Cuelock-macos.tar.gz
     dest=/Applications
     [ -w "$dest" ] || { dest="$HOME/Applications"; mkdir -p "$dest"; }
-    tar -xzf "$tmp/Cuelock-macos-$arch.tar.gz" -C "$tmp"
+    tar -xzf "$tmp/Cuelock-macos.tar.gz" -C "$tmp"
     osascript -e 'if application id "io.github.stalingino.cuelock" is running then tell application id "io.github.stalingino.cuelock" to quit' >/dev/null 2>&1 || true
     rm -rf "$dest/Cuelock.app"
     mv "$tmp/Cuelock.app" "$dest/"
