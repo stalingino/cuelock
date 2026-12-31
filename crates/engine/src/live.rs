@@ -97,10 +97,18 @@ pub struct Live {
     main: Option<JoinHandle<()>>,
 }
 
-/// Where the sound comes from: the system, or a recording for testing.
+/// Where the sound comes from.
 pub enum Source {
+    /// Whatever the computer is playing.
     System,
+    /// A 16 kHz mono recording, played in real time. For testing.
     Recording { samples: Vec<f32> },
+    /// 16 kHz mono chunks from the host app.
+    Feed {
+        audio: Receiver<Vec<f32>>,
+        /// Picked up from the room, so never truly silent.
+        microphone: bool,
+    },
 }
 
 impl Live {
@@ -422,12 +430,16 @@ fn listen(s: &Shared, recognizer: &Recognizer, captions: bool, all: &[Episode], 
 
 /// Pump audio into the session in real time and publish subtitle changes.
 fn play(s: &Shared, source: Source) -> Result<()> {
-    let (tx, rx) = mpsc::channel::<Vec<f32>>();
+    let (tx, mut rx) = mpsc::channel::<Vec<f32>>();
     let mut capture = None;
     let mut recording = None;
     match source {
         Source::System => capture = Some(Capture::start(tx.clone())?),
         Source::Recording { samples } => recording = Some((samples, 0usize)),
+        Source::Feed { audio, microphone } => {
+            rx = audio;
+            s.session().ambient = microphone;
+        }
     }
     let rate = capture.as_ref().map_or(SAMPLE_RATE as u32, |c| c.sample_rate);
     let mut resampler = resampler(rate)?;

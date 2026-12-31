@@ -1,0 +1,8 @@
+<resources>
+    <color name="ground">#122425</color>
+    <color name="raised">#1B3334</color>
+    <color name="ink">#F1EEE2</color>
+    <color name="soft">#A3B8B6</color>
+    <color name="line">#35504F</color>
+    <color name="bad">#FF9D8C</color>
+</resources>

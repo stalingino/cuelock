@@ -100,7 +100,12 @@ impl<'a> Player<'a> {
         let mut locked = None;
         self.checks.clear();
         for i in 0..(secs * 10.0) as usize {
-            let amp = if speed == 0.0 { 0.0 } else { 0.1 };
+            // A microphone still picks up the room when playback stops.
+            let amp = match (speed == 0.0, self.s.ambient) {
+                (false, _) => 0.1,
+                (true, true) => 0.002,
+                (true, false) => 0.0,
+            };
             let block: Vec<f32> = (0..SAMPLE_RATE / 10)
                 .map(|k| if k % 2 == 0 { amp } else { -amp })
                 .collect();
@@ -303,4 +308,17 @@ fn follows_a_file_timed_for_another_frame_rate() {
     p.play(1, 300.0, 25.0 / 23.976, 180.0).expect("lock");
     assert!(p.worst() < 0.9, "{}", p.worst());
     assert!((p.s.rate().unwrap() - 1.0427).abs() < 0.01, "{:?}", p.s.rate());
+}
+
+#[test]
+fn microphone_notices_a_pause_and_picks_up_again() {
+    let eps = four();
+    let mut p = Player::new(eps.iter().map(|e| &e[..]).collect());
+    season(&mut p, &eps);
+    p.s.ambient = true;
+    p.play(0, 600.0, 1.0, 60.0).expect("lock");
+    p.play(0, 660.0, 0.0, 40.0);
+    assert_eq!(p.s.position(), None, "subtitles must not run on without the film");
+    let t = p.play(0, 660.0, 1.0, 40.0).expect("resume");
+    assert!(t < 15.0, "{t}");
 }

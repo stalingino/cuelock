@@ -1,4 +1,8 @@
 target/
 node_modules/
 app/src-tauri/gen/
+android/**/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
 .DS_Store

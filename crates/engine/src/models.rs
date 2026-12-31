@@ -7,6 +7,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 pub struct Model {
@@ -67,7 +68,17 @@ pub const WHISPER: Model = Model {
     ],
 };
 
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Choose where files go. Android apps are told their folder at run time.
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(d) = DATA_DIR.get() {
+        return d.clone();
+    }
     std::env::var_os("CUELOCK_HOME")
         .map(PathBuf::from)
         .or_else(|| dirs::data_local_dir().map(|d| d.join("cuelock")))

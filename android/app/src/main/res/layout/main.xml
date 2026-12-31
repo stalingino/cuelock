@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <LinearLayout android:id="@+id/setup" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:padding="20dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:labelFor="@+id/query" android:text="What are you watching?"
+            android:textColor="@color/ink" android:textSize="24sp" android:textStyle="bold" />
+        <EditText android:id="@id/query" style="@style/Field" android:layout_marginTop="12dp"
+            android:background="@drawable/box" android:hint="Severance S2E3, or just Severance"
+            android:imeOptions="actionSearch" android:inputType="text|textNoSuggestions"
+            android:paddingStart="14dp" android:paddingEnd="14dp" android:textColorHint="@color/soft" />
+        <TextView android:id="@+id/hint" style="@style/Label" android:layout_marginTop="8dp" />
+        <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <LinearLayout android:id="@+id/results" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="vertical" />
+                <Button android:id="@+id/files" style="@style/Quiet" android:layout_marginTop="8dp" />
+                <TextView style="@style/Label" android:layout_marginTop="20dp" android:text="Listen to" />
+                <RadioGroup android:id="@+id/source" android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <RadioButton android:id="@+id/phone" style="@style/Field" android:text="This phone\u2019s audio" />
+                    <RadioButton android:id="@+id/microphone" style="@style/Field" android:text="Microphone, for a TV or blocked apps" />
+                </RadioGroup>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView style="@style/Label" android:text="Spoken language" />
+                        <Spinner android:id="@+id/spoken" style="@style/Field" android:contentDescription="Spoken language" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView style="@style/Label" android:text="Subtitles in" />
+                        <Spinner android:id="@+id/show" style="@style/Field" android:contentDescription="Subtitles in" />
+                    </LinearLayout>
+                </LinearLayout>
+                <CheckBox android:id="@+id/captions" style="@style/Field" android:text="Show live captions until a subtitle matches" />
+            </LinearLayout>
+        </ScrollView>
+        <TextView android:id="@+id/error" style="@style/Label" android:layout_marginBottom="10dp" android:textColor="@color/bad" android:visibility="gone" />
+        <Button android:id="@+id/start" style="@style/Primary" android:text="Start" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/running" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:padding="20dp" android:visibility="gone">
+        <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+        <TextView android:id="@+id/state" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:textColor="@color/ink" android:textSize="30sp" android:textStyle="bold" />
+        <TextView android:id="@+id/detail" style="@style/Label" android:layout_marginTop="6dp" android:textSize="16sp" />
+        <ProgressBar android:id="@+id/progress" style="@android:style/Widget.DeviceDefault.ProgressBar.Horizontal"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+            android:max="1000" android:visibility="gone" />
+        <TextView android:id="@+id/notice" style="@style/Label" android:layout_marginTop="16dp" android:visibility="gone" />
+        <Space android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+        <TextView style="@style/Label" android:text="Open your video now. Drag the subtitle box to move it, or tap it for timing and size." />
+        <Button android:id="@+id/stop" style="@style/Primary" android:layout_marginTop="16dp" android:text="Stop" />
+    </LinearLayout>
+</FrameLayout>

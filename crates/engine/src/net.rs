@@ -13,10 +13,15 @@ pub fn agent() -> &'static Agent {
             ))
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
-            // Trust what the system trusts, so company proxies work.
+            // Trust what the system trusts, so company proxies work. Android's
+            // store is only reachable through Java, so use a built-in list there.
             .tls_config(
                 tls::TlsConfig::builder()
-                    .root_certs(tls::RootCerts::PlatformVerifier)
+                    .root_certs(if cfg!(target_os = "android") {
+                        tls::RootCerts::WebPki
+                    } else {
+                        tls::RootCerts::PlatformVerifier
+                    })
                     .build(),
             )
             .build()

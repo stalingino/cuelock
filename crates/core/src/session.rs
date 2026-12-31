@@ -82,6 +82,10 @@ pub struct Session {
     /// Demand more evidence, for machine-translated speech whose stock phrases
     /// can resemble the wrong scene.
     pub cautious: bool,
+    /// Audio comes from a microphone. A paused film then sounds like a quiet
+    /// room instead of digital silence, so missing dialogue is the only clue.
+    pub ambient: bool,
+    absent: u32,
 }
 
 impl Session {
@@ -209,7 +213,7 @@ impl Session {
         let n = ((len.min(have)) * SAMPLE_RATE as f64) as usize;
         let samples: Vec<f32> = self.audio.iter().skip(self.audio.len() - n).copied().collect();
         let rms = (samples.iter().map(|s| s * s).sum::<f32>() / n as f32).sqrt();
-        if rms < 1e-3 {
+        if rms < 1e-3 && !(self.ambient && self.clock.is_some()) {
             return None;
         }
         Some(Window {
@@ -235,10 +239,11 @@ impl Session {
                 })
             })
             .collect();
-        if heard.len() < 3 {
-            return Vec::new(); // Music or silence says nothing either way.
-        }
         let end = window.start + window.samples.len() as f64 / SAMPLE_RATE as f64;
+        if heard.len() < 3 {
+            return self.missing_dialogue(window.start, end);
+        }
+        self.absent = 0;
 
         if let Some(ev) = self.confirm(&heard) {
             return ev;
@@ -293,6 +298,34 @@ impl Session {
             }
         }
         Vec::new()
+    }
+
+    /// Hearing nothing normally means music or a quiet scene. But with a
+    /// microphone, repeatedly hearing nothing where the subtitles have plenty
+    /// of dialogue means playback stopped.
+    fn missing_dialogue(&mut self, from: f64, to: f64) -> Vec<Event> {
+        let Some(c) = self.clock.as_ref().filter(|_| self.ambient) else {
+            return Vec::new();
+        };
+        let (a, b) = (c.position(from), c.position(to));
+        let expected: usize = self.docs[c.doc]
+            .cues
+            .iter()
+            .filter(|q| q.start >= a && q.end <= b)
+            .map(|q| crate::text::cue_words(&q.text).len())
+            .sum();
+        if expected < 6 {
+            return Vec::new();
+        }
+        self.absent += 1;
+        if self.absent < 2 {
+            return Vec::new();
+        }
+        self.absent = 0;
+        self.clock = None;
+        self.unpaused = None;
+        self.pending = None;
+        vec![Event::Lost]
     }
 
     /// Cheap check that the words fit where the clock says we are.

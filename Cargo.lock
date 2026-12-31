@@ -807,6 +807,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cuelock-android"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cuelock-core",
+ "cuelock-engine",
+ "jni 0.21.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cuelock-app"
 version = "0.1.0"
 dependencies = [
