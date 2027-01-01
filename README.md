@@ -38,7 +38,7 @@ There is also a `cuelock` command-line tool in Releases that prints the subtitle
 
 Cuelock draws a subtitle box over your other apps. Drag it to move it; tap it for timing, text size and Stop. It asks for permission to display over other apps and to record audio. Pick what it listens to:
 
-- **This phone's audio** works with apps that allow it. Some apps, such as Netflix, block it, and Android gives other apps no way around that. Chrome and browsers built on it blocked it in versions 147 to 149; update to 150 or later. Cuelock tells you when an app is blocking it. (The phone maker's own live captions can hear them because they are part of the system.) Android shows its screen-sharing prompt for this, but Cuelock only takes the sound.
+- **This phone's audio** works with apps that allow it. Some apps, such as Netflix, block it, and Android gives other apps no way around that. So did Chrome, and browsers built on it, before version 150. Kiwi is discontinued and always will. Firefox and current Chrome work. Otherwise use the microphone. Cuelock tells you when an app is blocking it. (The phone maker's own live captions can hear them because they are part of the system.) Android shows its screen-sharing prompt for this, but Cuelock only takes the sound.
 - **Microphone** works with anything playing out loud, including blocked apps and a TV across the room.
 
 It uses about 1 GB of memory while running, so older phones may struggle.

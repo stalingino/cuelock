@@ -14,7 +14,8 @@ pub enum Task {
 
 pub struct Recognizer {
     inner: OfflineRecognizer,
-    /// Prone to returning nothing for clear speech.
+    /// Parakeet sometimes returns nothing for clear speech: the English model
+    /// rarely, the multilingual one often.
     flaky: bool,
 }
 
@@ -59,7 +60,7 @@ impl Recognizer {
         let inner = OfflineRecognizer::create(&c).ok_or_else(|| anyhow!("the speech model could not be loaded"))?;
         Ok(Recognizer {
             inner,
-            flaky: model == models::PARAKEET.name,
+            flaky: model != models::WHISPER.name,
         })
     }
 
@@ -69,10 +70,9 @@ impl Recognizer {
         if !self.flaky || !words.is_empty() {
             return words;
         }
-        // Slightly different input often gets through: silence around it, or
-        // only the latest part.
+        // Any small change to the input usually gets through. Shorter is cheaper.
         let pad = vec![0.0; 8_000];
-        for skip in [0, samples.len() / 2] {
+        for skip in [samples.len() / 3, samples.len() / 2] {
             let words = self.pass(&[&pad, &samples[skip..], &pad].concat());
             if !words.is_empty() {
                 let shift = skip as f64 / 16_000.0 - 0.5;

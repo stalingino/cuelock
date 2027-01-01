@@ -2,6 +2,7 @@ package io.github.stalingino.cuelock
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -28,6 +29,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
     private var height = prefs.getFloat("height", 0.74f)
     private var text: CharSequence = ""
     private var dragging = false
+    private var kind = Kind.STATUS
 
     private val params = WindowManager.LayoutParams(
         0, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -65,11 +67,25 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
     fun show(message: CharSequence, kind: Kind) {
         text = message
         line.text = message
-        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (kind == Kind.SUBTITLE) size else size * 0.8f)
+        this.kind = kind
         line.gravity = if (kind == Kind.LIVE) Gravity.START else Gravity.CENTER
         line.setTypeface(null, if (kind == Kind.SUBTITLE) Typeface.BOLD else Typeface.NORMAL)
+        fit()
         line.setTextColor(if (kind == Kind.LIVE) 0xFFF7DC8A.toInt() else 0xFFFFFFFF.toInt())
         refresh()
+    }
+
+    private fun fit() {
+        var px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
+        if (kind != Kind.SUBTITLE) px *= 0.8f
+        if (kind == Kind.LIVE) {
+            // Live captions come as full lines; on a narrow screen, shrink them a
+            // little rather than let each one spill a word onto another line.
+            val room = params.width - 2 * 20 * metrics.density
+            val line = Paint().apply { textSize = px }.measureText(FULL_LINE)
+            px *= (room / line).coerceIn(0.75f, 1f)
+        }
+        line.setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
     }
 
     fun refresh() {
@@ -80,7 +96,7 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
 
     private fun resize(by: Float) {
         size = (size + by).coerceIn(12f, 40f)
-        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        fit()
         prefs.edit().putFloat("size", size).apply()
     }
 
@@ -103,6 +119,11 @@ class CaptionBox(context: Context, nudge: (Double) -> Double, close: () -> Unit)
     }
 
     fun remove() = windows.removeViewImmediate(view)
+
+    private companion object {
+        /** As long as the engine makes them. */
+        const val FULL_LINE = "the subject of a bear's singing. Since the"
+    }
 
     private inner class Drag : View.OnTouchListener {
         private val slop = ViewConfiguration.get(view.context).scaledTouchSlop
