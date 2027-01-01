@@ -137,6 +137,10 @@ class MainActivity : Activity() {
         loadLanguages()
         at<Button>(R.id.start).setOnClickListener { begin() }
         at<Button>(R.id.stop).setOnClickListener { CaptionService.stop(this) }
+        at<Button>(R.id.use_microphone).setOnClickListener {
+            at<RadioGroup>(R.id.source).check(R.id.microphone)
+            CaptionService.start(this, JSONObject(Status.request).put("microphone", true), null)
+        }
         drawResults()
         hint(WITHOUT_EPISODE)
     }
@@ -365,6 +369,9 @@ class MainActivity : Activity() {
         if (!Status.running) return
         val u = Status.state
         val kind = u?.getString("kind")
+        val overMicrophone = Status.request.isNotEmpty() && JSONObject(Status.request).getBoolean("microphone")
+        val stuck = kind == "noAudio" && !overMicrophone && Status.silence.let { it != null && it != ShareCheck.Result.NOTHING_PLAYING }
+        at<View>(R.id.use_microphone).visibility = if (stuck) View.VISIBLE else View.GONE
         val (title, detail) = when (kind) {
             "downloading" -> "Getting ready" to
                 "Downloading the speech model, one time only: ${u.getLong("done") / 1_000_000} of ${u.getLong("total") / 1_000_000} MB"
@@ -372,7 +379,14 @@ class MainActivity : Activity() {
             "listening" -> if (u.getInt("episodes") == 0) "Live captions" to "There is no subtitle file to match, so this is speech recognition."
             else "Listening" to "Waiting for enough dialogue to find your place. This usually takes about ten seconds of speech."
             "paused" -> "Paused" to "Subtitles continue when the sound does."
-            "noAudio" -> "No sound yet" to "Play something. If it is already playing, that app blocks audio capture, as Netflix and Prime Video do. Stop, choose the microphone, and play through the speaker."
+            "noAudio" -> when {
+                overMicrophone -> "No sound yet" to "The microphone hears nothing. Play through a speaker, not headphones."
+                Status.silence == ShareCheck.Result.BLOCKED -> "This app blocks Cuelock" to
+                    "Something is playing, but the app keeps its sound from other apps. In a browser, update it or try another one. Or use the microphone and play through the speaker, not headphones."
+                Status.silence == ShareCheck.Result.NOT_SHARING -> "Android is not sharing sound" to
+                    "Something is playing, but this phone passes on nothing, not even Cuelock\u2019s own test tone. Stop and start again, or use the microphone and play through the speaker."
+                else -> "No sound yet" to "Play something in another app."
+            }
             "synced" -> "In sync" to u.getString("label") + ", " + time(Status.position()) +
                 u.getDouble("speed").let { if (abs(it - 1) > 0.1) " at ${it}x" else "" }
             else -> "Starting" to ""

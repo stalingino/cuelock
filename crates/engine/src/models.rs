@@ -17,6 +17,36 @@ pub struct Model {
     files: &'static [(&'static str, u64, &'static str)],
 }
 
+/// English only. The compact multilingual one below often returns nothing for
+/// clear speech (k2-fsa/sherpa-onnx#4509); this one does not.
+pub const PARAKEET_ENGLISH: Model = Model {
+    name: "parakeet-v2",
+    repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+    revision: "c71fb9dd741f3f98f5149db796c59affd29341f3",
+    files: &[
+        (
+            "encoder.int8.onnx",
+            652282309,
+            "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353",
+        ),
+        (
+            "decoder.int8.onnx",
+            7257753,
+            "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+        ),
+        (
+            "joiner.int8.onnx",
+            1739080,
+            "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+        ),
+        (
+            "tokens.txt",
+            9384,
+            "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+        ),
+    ],
+};
+
 pub const PARAKEET: Model = Model {
     name: "parakeet-v3",
     repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",

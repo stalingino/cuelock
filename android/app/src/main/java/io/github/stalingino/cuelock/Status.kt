@@ -12,6 +12,17 @@ object Status {
     var notice: String? = null
         private set
     var error: String? = null
+
+    /** What the running session was asked to do. */
+    var request = ""
+        private set
+
+    /** Why nothing is heard, once known. */
+    var silence: ShareCheck.Result? = null
+        set(value) {
+            field = value
+            watcher?.invoke()
+        }
     private var since = 0L
     var watcher: (() -> Unit)? = null
 
@@ -29,8 +40,10 @@ object Status {
     /** Turns the running session's speaker colours on or off. */
     var setColours: ((Boolean) -> Unit)? = null
 
-    fun begin() {
+    fun begin(request: String) {
+        this.request = request
         running = true
+        silence = null
         state = null
         notice = null
         error = null

@@ -38,7 +38,7 @@ There is also a `cuelock` command-line tool in Releases that prints the subtitle
 
 Cuelock draws a subtitle box over your other apps. Drag it to move it; tap it for timing, text size and Stop. It asks for permission to display over other apps and to record audio. Pick what it listens to:
 
-- **This phone's audio** works with apps that allow it. Many streaming apps, such as Netflix and Prime Video, block it, and Android gives other apps no way around that. (The phone maker's own live captions can hear them because they are part of the system.) Android shows its screen-sharing prompt for this, but Cuelock only takes the sound.
+- **This phone's audio** works with apps that allow it. Some apps, such as Netflix, block it, and Android gives other apps no way around that. Chrome and browsers built on it blocked it in versions 147 to 149; update to 150 or later. Cuelock tells you when an app is blocking it. (The phone maker's own live captions can hear them because they are part of the system.) Android shows its screen-sharing prompt for this, but Cuelock only takes the sound.
 - **Microphone** works with anything playing out loud, including blocked apps and a TV across the room.
 
 It uses about 1 GB of memory while running, so older phones may struggle.
@@ -55,7 +55,7 @@ title ─► subtitle files for this and next episodes ──┘
 - **Tracking.** A clock runs between checks, which happen every four seconds. It handles pauses (players go fully silent), jumps, faster playback, and files timed for another frame rate.
 - **Episodes.** The next two episodes load in the background and compete in the same vote. If dialogue starts matching the next one, Cuelock switches. A "previously on" recap counts as the new episode.
 - **Speaker colours.** A small network turns a second or more of each line into a voice fingerprint; similar fingerprints share a colour. A line gets its colour once and keeps it. The number of voices is open. There are eight colours, so with a larger cast, the voice silent for longest passes its colour on.
-- **Speech models.** [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) for 25 European languages, chosen for its accurate word timings, and Whisper Small for the rest. Both run on the CPU through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+- **Speech models.** [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) for English, [v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) for 24 other European languages, chosen for their accurate word timings, and Whisper Small for the rest. The compact v3 sometimes returns nothing for clear speech, so Cuelock retries; expect some gaps in live captions in those languages. Both run on the CPU through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
 
 ## Accuracy
 
@@ -106,4 +106,4 @@ Pushing a tag like `v0.1.0` builds every platform and publishes a release.
 
 ## Credits
 
-Code is [MIT](LICENSE). Parakeet TDT 0.6B v3 is by NVIDIA, licensed CC BY 4.0. Whisper is by OpenAI, MIT. The voice model is by [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), CC BY 4.0. Subtitles come from the OpenSubtitles community and belong to their authors.
+Code is [MIT](LICENSE). Parakeet TDT 0.6B v2 and v3 are by NVIDIA, licensed CC BY 4.0. Whisper is by OpenAI, MIT. The voice model is by [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), CC BY 4.0. Subtitles come from the OpenSubtitles community and belong to their authors.

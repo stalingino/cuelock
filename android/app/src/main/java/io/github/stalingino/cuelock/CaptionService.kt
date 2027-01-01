@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -25,6 +26,7 @@ import android.os.Looper
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -64,7 +66,7 @@ class CaptionService : Service() {
 
     private fun begin(request: String, intent: Intent) {
         val audio = record(intent)
-        Status.begin()
+        Status.begin(request)
         box = CaptionBox(this, nudge = { if (handle == 0L) 0.0 else Native.nudge(handle, it) }, close = { finish(null) })
         Status.onScreen = { box?.refresh() }
         Status.setCaptions = { if (handle != 0L) Native.captions(handle, it) }
@@ -79,12 +81,17 @@ class CaptionService : Service() {
         listening = true
         audio.startRecording()
         val target = handle
+        val check = if (microphone) null
+        else ShareCheck(getSystemService(AudioManager::class.java), RATE) { main.post { if (current === mine) onSilence(it) } }
         pump = Thread({
             val buffer = ShortArray(RATE / 20)
             while (listening) {
                 val n = audio.read(buffer, 0, buffer.size)
-                if (n > 0) Native.push(target, buffer, n) else if (n < 0) break
+                if (n < 0) break
+                if (check?.consider(buffer, n) == true) buffer.fill(0)
+                if (n > 0) Native.push(target, buffer, n)
             }
+            check?.release()
         }, "audio").apply { start() }
     }
 
@@ -138,6 +145,23 @@ class CaptionService : Service() {
         return text
     }
 
+    private fun onSilence(why: ShareCheck.Result) {
+        if (Status.silence == why) return
+        Status.silence = why
+        Log.i("Cuelock", "No sound: $why")
+        if (Status.state?.getString("kind") == "noAudio") showSilence()
+    }
+
+    private fun showSilence() = box?.show(
+        when {
+            microphone -> "The microphone hears nothing"
+            Status.silence == ShareCheck.Result.BLOCKED -> "This app keeps its sound from Cuelock. Open Cuelock to use the microphone instead."
+            Status.silence == ShareCheck.Result.NOT_SHARING -> "Android is not sharing sound. Open Cuelock to fix it."
+            else -> "No sound yet. Play something."
+        },
+        CaptionBox.Kind.STATUS,
+    )
+
     private fun onUpdate(u: JSONObject) {
         val b = box ?: return
         when (u.getString("kind")) {
@@ -149,11 +173,7 @@ class CaptionService : Service() {
             "downloading" -> b.show("Downloading the speech model: ${100 * u.getLong("done") / u.getLong("total")}%", CaptionBox.Kind.STATUS)
             "preparing" -> b.show("Getting ready", CaptionBox.Kind.STATUS)
             "listening" -> b.show("Listening for dialogue", CaptionBox.Kind.STATUS)
-            "noAudio" -> b.show(
-                if (microphone) "The microphone hears nothing"
-                else "No sound yet. If a video is playing, that app blocks audio capture. Use the microphone instead.",
-                CaptionBox.Kind.STATUS,
-            )
+            "noAudio" -> showSilence()
             "stopped" -> {
                 finish(if (u.isNull("error")) null else u.getString("error"))
                 return
