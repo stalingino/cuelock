@@ -643,7 +643,8 @@ fn listen(s: &Shared, recognizer: &Recognizer, all: &[Episode], want: &mpsc::Sen
             CaptionMode::Off => {}
             CaptionMode::Steady => {
                 let timed: Vec<(f64, String)> = words.iter().map(|(t, x)| (w.start + t, x.clone())).collect();
-                if !steady.hear(&timed, w.end()).is_empty() {
+                // A pass that heard nothing says nothing about the words before.
+                if !timed.is_empty() && !steady.hear(&timed, w.end()).is_empty() {
                     caption(s, steady.lines().to_vec(), steady.sentences());
                 }
             }

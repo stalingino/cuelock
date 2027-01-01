@@ -382,7 +382,7 @@ class MainActivity : Activity() {
             "noAudio" -> when {
                 overMicrophone -> "No sound yet" to "The microphone hears nothing. Play through a speaker, not headphones."
                 Status.silence == ShareCheck.Result.BLOCKED -> "This app blocks Cuelock" to
-                    "Something is playing, but the app keeps its sound from other apps. In a browser, update it or try another one. Or use the microphone and play through the speaker, not headphones."
+                    "Something is playing, but the app keeps its sound from other apps. Kiwi and other browsers based on Chrome before version 150 always do. Use Firefox or current Chrome, or use the microphone and play through the speaker, not headphones."
                 Status.silence == ShareCheck.Result.NOT_SHARING -> "Android is not sharing sound" to
                     "Something is playing, but this phone passes on nothing, not even Cuelock\u2019s own test tone. Stop and start again, or use the microphone and play through the speaker."
                 else -> "No sound yet" to "Play something in another app."

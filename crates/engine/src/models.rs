@@ -18,7 +18,7 @@ pub struct Model {
 }
 
 /// English only. The compact multilingual one below often returns nothing for
-/// clear speech (k2-fsa/sherpa-onnx#4509); this one does not.
+/// clear speech (k2-fsa/sherpa-onnx#4509); this one rarely does.
 pub const PARAKEET_ENGLISH: Model = Model {
     name: "parakeet-v2",
     repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
