@@ -39,6 +39,7 @@ class CaptionService : Service() {
     private var recorder: AudioRecord? = null
     private var pump: Thread? = null
     private var microphone = false
+    private var captioned = false
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -67,6 +68,7 @@ class CaptionService : Service() {
     private fun begin(request: String, intent: Intent) {
         val audio = record(intent)
         Status.begin(request)
+        captioned = false
         box = CaptionBox(this, nudge = { if (handle == 0L) 0.0 else Native.nudge(handle, it) }, close = { finish(null) })
         Status.onScreen = { box?.refresh() }
         Status.setCaptions = { if (handle != 0L) Native.captions(handle, it) }
@@ -167,12 +169,14 @@ class CaptionService : Service() {
         when (u.getString("kind")) {
             "subtitle" -> {
                 val live = u.getBoolean("live")
+                if (u.getJSONArray("spans").length() > 0) captioned = true
                 b.show(coloured(u.getJSONArray("spans")), if (live) CaptionBox.Kind.LIVE else CaptionBox.Kind.SUBTITLE)
                 return
             }
             "downloading" -> b.show("Downloading the speech model: ${100 * u.getLong("done") / u.getLong("total")}%", CaptionBox.Kind.STATUS)
             "preparing" -> b.show("Getting ready", CaptionBox.Kind.STATUS)
-            "listening" -> b.show("Listening for dialogue", CaptionBox.Kind.STATUS)
+            // Repeated while captions run, and must not cover them.
+            "listening" -> if (!captioned) b.show("Listening for dialogue", CaptionBox.Kind.STATUS)
             "noAudio" -> showSilence()
             "stopped" -> {
                 finish(if (u.isNull("error")) null else u.getString("error"))
