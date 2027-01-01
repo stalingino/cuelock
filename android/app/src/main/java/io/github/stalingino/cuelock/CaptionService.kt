@@ -23,6 +23,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -40,6 +41,11 @@ class CaptionService : Service() {
     private var pump: Thread? = null
     private var microphone = false
     private var captioned = false
+    private val awake by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cuelock:download")
+            .apply { setReferenceCounted(false) }
+    }
     @Volatile private var listening = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -173,7 +179,11 @@ class CaptionService : Service() {
                 b.show(coloured(u.getJSONArray("spans")), if (live) CaptionBox.Kind.LIVE else CaptionBox.Kind.SUBTITLE)
                 return
             }
-            "downloading" -> b.show("Downloading the speech model: ${100 * u.getLong("done") / u.getLong("total")}%", CaptionBox.Kind.STATUS)
+            "downloading" -> {
+                // Renewed as it goes on, so a stuck download cannot drain the battery.
+                awake.acquire(60_000)
+                b.show("Downloading the speech model: ${100 * u.getLong("done") / u.getLong("total")}%", CaptionBox.Kind.STATUS)
+            }
             "preparing" -> b.show("Getting ready", CaptionBox.Kind.STATUS)
             // Repeated while captions run, and must not cover them.
             "listening" -> if (!captioned) b.show("Listening for dialogue", CaptionBox.Kind.STATUS)

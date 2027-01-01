@@ -4,10 +4,16 @@ use crate::net;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeSet, VecDeque},
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
+    thread,
+    time::Duration,
 };
 
 pub struct Model {
@@ -158,7 +164,7 @@ impl Model {
                     if tries >= 4 || e.to_string() == CANCELLED {
                         return Err(e.context("download failed"));
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(2 * tries));
+                    thread::sleep(Duration::from_secs(2 * tries));
                 }
             }
             done += size;
@@ -168,58 +174,230 @@ impl Model {
 }
 
 const CANCELLED: &str = "cancelled";
+/// Files arrive in pieces of this size, several at a time. One connection is
+/// often held far below what the line can carry.
+const PIECE: u64 = 4 << 20;
+const CONNECTIONS: usize = 6;
 
+/// Download into `<name>.part`, noting finished pieces in `<name>.pieces`, so
+/// that an interrupted download carries on where it was.
 fn fetch(url: &str, path: &Path, size: u64, sha: &str, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
     let part = path.with_extension("part");
+    let notes = path.with_extension("pieces");
+    let count = size.div_ceil(PIECE);
+    let length = |i: u64| PIECE.min(size - i * PIECE);
+
+    let finished: BTreeSet<u64> = match fs::read_to_string(&notes) {
+        Ok(t) if part.exists() => t
+            .lines()
+            .filter_map(|l| l.parse().ok())
+            .filter(|i| *i < count)
+            .collect(),
+        // Before 0.4.1 files were fetched front to back, without notes.
+        _ => (0..fs::metadata(&part).map_or(0, |m| m.len().min(size)) / PIECE).collect(),
+    };
+    fs::write(&notes, finished.iter().map(|i| format!("{i}\n")).collect::<String>())?;
+    fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&part)?
+        .set_len(size)?;
+
+    let todo = Mutex::new((0..count).filter(|i| !finished.contains(i)).collect::<VecDeque<_>>());
+    let have = AtomicU64::new(finished.iter().map(|i| length(*i)).sum());
+    let stop = AtomicBool::new(false);
+    let failure = Mutex::new(None);
+    let noted = Mutex::new(fs::OpenOptions::new().append(true).open(&notes)?);
+    let worker = || {
+        while !stop.load(Ordering::Relaxed) {
+            let Some(i) = todo.lock().unwrap().pop_front() else {
+                return;
+            };
+            let result = piece(url, &part, i * PIECE, length(i), &have, &stop)
+                .and_then(|()| Ok(writeln!(noted.lock().unwrap(), "{i}")?));
+            if let Err(e) = result {
+                stop.store(true, Ordering::Relaxed);
+                failure.lock().unwrap().get_or_insert(e);
+            }
+        }
+    };
+    let cancelled = thread::scope(|scope| {
+        let workers: Vec<_> = (0..CONNECTIONS).map(|_| scope.spawn(worker)).collect();
+        let mut cancelled = false;
+        while workers.iter().any(|w| !w.is_finished()) {
+            if !cancelled && !progress(have.load(Ordering::Relaxed)) {
+                cancelled = true;
+                stop.store(true, Ordering::Relaxed);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        cancelled
+    });
+    if cancelled {
+        bail!(CANCELLED);
+    }
+    if let Some(e) = failure.into_inner().unwrap() {
+        return Err(e);
+    }
+
     let mut hash = Sha256::new();
-    let mut have = 0u64;
-    if let Ok(mut f) = fs::File::open(&part) {
-        have = std::io::copy(&mut f, &mut hash)?;
-    }
-    if have > size {
-        fs::remove_file(&part)?;
-        bail!("partial download was damaged");
-    }
-    if have < size {
-        let mut req = net::agent().get(url);
-        if have > 0 {
-            req = req.header("Range", format!("bytes={have}-"));
-        }
-        let res = req.call()?;
-        if have > 0 && res.status() != 206 {
-            have = 0;
-            hash = Sha256::new();
-        }
-        let mut out = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(have > 0)
-            .truncate(have == 0)
-            .open(&part)?;
-        let mut body = res.into_body().into_reader();
-        let mut buf = vec![0; 1 << 17];
-        loop {
-            let n = body.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-            hash.update(&buf[..n]);
-            have += n as u64;
-            if !progress(have) {
-                bail!(CANCELLED);
-            }
-        }
-        out.sync_all()?;
-    }
-    if have != size {
-        bail!("connection dropped at {have} of {size} bytes");
-    }
+    std::io::copy(&mut fs::File::open(&part)?, &mut hash)?;
     let got = hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let _ = fs::remove_file(&notes);
     if got != sha {
         fs::remove_file(&part)?;
         bail!("checksum mismatch");
     }
     fs::rename(&part, path)?;
     Ok(())
+}
+
+fn piece(url: &str, part: &Path, from: u64, length: u64, have: &AtomicU64, stop: &AtomicBool) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        let mut got = 0;
+        let e = match attempt(url, part, from, length, &mut got, have, stop) {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        have.fetch_sub(got, Ordering::Relaxed);
+        tries += 1;
+        if tries >= 4 || stop.load(Ordering::Relaxed) {
+            return Err(e);
+        }
+        thread::sleep(Duration::from_secs(tries));
+    }
+}
+
+fn attempt(
+    url: &str,
+    part: &Path,
+    from: u64,
+    length: u64,
+    got: &mut u64,
+    have: &AtomicU64,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let res = net::agent()
+        .get(url)
+        .header("Range", format!("bytes={from}-{}", from + length - 1))
+        .config()
+        // A connection that went quiet must not hold everything up for ever.
+        .timeout_recv_body(Some(Duration::from_secs(300)))
+        .build()
+        .call()?;
+    if res.status() != 206 {
+        bail!("the server cannot send parts of a file");
+    }
+    let mut out = fs::OpenOptions::new().write(true).open(part)?;
+    out.seek(SeekFrom::Start(from))?;
+    let mut body = res.into_body().into_reader().take(length);
+    let mut buf = vec![0; 1 << 16];
+    while *got < length {
+        if stop.load(Ordering::Relaxed) {
+            bail!(CANCELLED);
+        }
+        let n = body.read(&mut buf)?;
+        if n == 0 {
+            bail!("connection dropped");
+        }
+        out.write_all(&buf[..n])?;
+        *got += n as u64;
+        have.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// Delete speech models that are no longer used, now that `current` works.
+pub fn tidy(current: &Model) {
+    let used = |m: &Model| m.dir().join("used");
+    let _ = fs::write(used(current), "");
+    for m in [&PARAKEET_ENGLISH, &PARAKEET, &WHISPER] {
+        if m.name == current.name || !m.dir().exists() {
+            continue;
+        }
+        let age = fs::metadata(used(m))
+            .and_then(|f| f.modified())
+            .map(|t| t.elapsed().unwrap_or_default());
+        let stale = match age {
+            Ok(age) => age > Duration::from_secs(60 * 86_400),
+            // English used the multilingual model before 0.4.0, and no longer does.
+            Err(_) if m.name == PARAKEET.name => true,
+            Err(_) => {
+                let _ = fs::write(used(m), "");
+                false
+            }
+        };
+        if stale {
+            let _ = fs::remove_dir_all(m.dir());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::BufRead, net::TcpListener, sync::atomic::AtomicUsize, sync::Arc};
+
+    /// Serves ranges of `data`, hanging up early on every fifth request.
+    fn serve(data: Arc<Vec<u8>>, served: Arc<AtomicUsize>) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", l.local_addr().unwrap());
+        thread::spawn(move || {
+            for (n, c) in l.incoming().enumerate() {
+                let (data, served) = (data.clone(), served.clone());
+                thread::spawn(move || {
+                    let mut c = c.unwrap();
+                    let mut range = (0, 0);
+                    for line in std::io::BufReader::new(c.try_clone().unwrap()).lines() {
+                        let line = line.unwrap().to_lowercase();
+                        if let Some(r) = line.strip_prefix("range: bytes=") {
+                            let (a, b) = r.split_once('-').unwrap();
+                            range = (a.parse().unwrap(), b.parse::<usize>().unwrap() + 1);
+                        }
+                        if line.is_empty() {
+                            break;
+                        }
+                    }
+                    let part = &data[range.0..range.1];
+                    let head = "HTTP/1.1 206 Partial Content\r\nConnection: close\r\nContent-Length:";
+                    write!(c, "{head} {}\r\n\r\n", part.len()).unwrap();
+                    let cut = if n % 5 == 4 { part.len() / 2 } else { part.len() };
+                    served.fetch_add(cut, Ordering::Relaxed);
+                    let _ = c.write_all(&part[..cut]);
+                });
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn downloads_in_pieces_and_carries_on() {
+        let size = 9 * PIECE as usize + 12_345;
+        let data: Arc<Vec<u8>> = Arc::new((0..size).map(|i| (i * 7 + i / 999) as u8).collect());
+        let sha = Sha256::digest(&*data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let served = Arc::new(AtomicUsize::new(0));
+        let url = serve(data.clone(), served.clone());
+        let dir = std::env::temp_dir().join(format!("cuelock-fetch-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.onnx");
+
+        // Left behind by an older version: the first two pieces and a bit.
+        fs::write(path.with_extension("part"), &data[..2 * PIECE as usize + 99]).unwrap();
+        // Cancelled part way.
+        let e = fetch(&url, &path, size as u64, &sha, &mut |n| n < 5 * PIECE).unwrap_err();
+        assert_eq!(e.to_string(), CANCELLED);
+        assert!(!path.exists());
+        fetch(&url, &path, size as u64, &sha, &mut |_| true).unwrap();
+        assert!(fs::read(&path).unwrap() == *data);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "leftovers");
+
+        let wrong = fetch(&url, &path, size as u64, "0", &mut |_| true).unwrap_err();
+        assert_eq!(wrong.to_string(), "checksum mismatch");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

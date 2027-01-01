@@ -289,7 +289,7 @@ fn shows_the_other_language_in_step() {
         if let Some(t) = p.s.subtitle(0.0) {
             let near = eps[0]
                 .iter()
-                .any(|c| t.contains(&c.text) && c.start - 0.8 < m && m < c.end + 0.8);
+                .any(|c| t.contains(&c.text) && c.start - 0.8 < m && m < c.end + 3.8);
             if near {
                 right += 1
             } else {
@@ -298,6 +298,37 @@ fn shows_the_other_language_in_step() {
         }
     }
     assert!(right > 25 && wrong == 0, "{right} right, {wrong} wrong");
+}
+
+#[test]
+fn subtitles_stay_until_the_next_one_but_not_for_ever() {
+    let eps = four();
+    let mut p = Player::new(eps.iter().map(|e| &e[..]).collect());
+    season(&mut p, &eps);
+    p.play(0, 600.0, 1.0, 40.0).expect("lock");
+    let (mut kept, mut replaced, mut cleared, mut m) = (0, 0, 0, 640.0);
+    while m < 1000.0 {
+        p.play(0, m, 1.0, 0.5);
+        m += 0.5;
+        let shown = p.s.subtitle(0.0).unwrap_or_default();
+        let i = eps[0].partition_point(|c| c.start <= m);
+        let (last, next) = (&eps[0][i - 1], &eps[0][i]);
+        // Keep clear of the edges, as the position is only known to half a second.
+        if m - last.start < 0.5 || next.start - m < 0.5 {
+            continue;
+        }
+        if m > last.end + 0.5 && m < last.end + 2.5 {
+            assert_eq!(shown, last.text, "at {m}");
+            kept += 1;
+        } else if m > last.end + 3.5 {
+            assert_eq!(shown, "", "at {m}");
+            cleared += 1;
+        } else if m < last.end {
+            assert_eq!(shown, last.text, "at {m}");
+            replaced += 1;
+        }
+    }
+    assert!(kept > 10 && replaced > 50, "{kept} {replaced} {cleared}");
 }
 
 #[test]

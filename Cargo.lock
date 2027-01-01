@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "cuelock-android"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cuelock-core",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "cuelock-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cuelock-core",
  "cuelock-engine",
@@ -835,14 +835,14 @@ dependencies = [
 
 [[package]]
 name = "cuelock-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "unicode-normalization",
 ]
 
 [[package]]
 name = "cuelock-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "cpal",
