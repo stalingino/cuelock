@@ -64,6 +64,9 @@ pub struct Line {
     pub speech: bool,
 }
 
+/// Subtitles stay this much longer, in seconds, unless the next one starts.
+const LINGER: f64 = 3.0;
+
 /// Split a subtitle where dashes mark a change of speaker.
 fn speakers(text: &str) -> Vec<String> {
     let dash = |l: &str| l.starts_with(['-', '–', '—', '‐']);
@@ -508,7 +511,10 @@ impl Session {
         let now = self.paused.unwrap_or(self.now());
         let heard = |t: f64| now + (t - (p - ahead)) / rate;
         let mut lines = Vec::new();
-        for i in (0..near.len()).filter(|&i| p < near[i].end && !replaced(i)) {
+        // Nothing has followed yet, so there is time to finish reading.
+        let latest = |i: usize| near[i + 1..].iter().all(|n| n.start <= near[i].start);
+        let until = |i: usize| near[i].end + if latest(i) { LINGER } else { 0.0 };
+        for i in (0..near.len()).filter(|&i| p < until(i) && !replaced(i)) {
             let cue = &near[i];
             let chars = cue.text.chars().count().max(1) as f64;
             // Subtitles linger after the line ends; assume a natural pace.

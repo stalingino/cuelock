@@ -434,6 +434,7 @@ fn run(s: &Arc<Shared>, req: Request, source: Source) -> Result<()> {
         detail: "Loading the speech model".into(),
     });
     let recognizer = Recognizer::load(&dir, req.spoken, task())?;
+    crate::models::tidy(model);
 
     let (want_tx, want_rx) = mpsc::channel::<Vec<Episode>>();
     let listener = {
