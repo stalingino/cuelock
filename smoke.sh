@@ -23,6 +23,6 @@ tap "Use the microphone"; sleep 5; shot 5b-switched; sleep 20; shot 6-microphone
 tap Stop; sleep 3; adb shell input swipe 160 500 160 100; sleep 1; adb shell input swipe 160 500 160 100; sleep 1; tap "This phone’s audio"; shot 7-stopped
 adb shell media volume --stream 3 --set 0; adb shell am start -n $A/.MainActivity; sleep 2; tap Start; sleep 14
 adb shell am start -n test.player/.Main --ez block true; sleep 30; adb shell am start -n $A/.MainActivity; sleep 2; shot 8-blocked-volume-zero
-adb shell am start -n test.player/.Main --ez block false; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 4; shot 9-allowed-$i; done
+adb shell am start -n test.player/.Main --ez block false; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 4; shot 9-allowed-$i; done
 adb shell am start -n $A/.MainActivity; sleep 2; shot 10-allowed
 grep -i "cuelock\|FATAL\|AndroidRuntime" shots/log.txt | grep -v "ActivityTaskManager\|PackageManager" | tail -40

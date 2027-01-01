@@ -14,10 +14,13 @@ pub enum Task {
 
 pub struct Recognizer {
     inner: OfflineRecognizer,
+    /// Prone to returning nothing for clear speech.
+    flaky: bool,
 }
 
 pub fn model_for(lang: &Language, task: &Task) -> &'static models::Model {
     match task {
+        Task::Transcribe if lang.code == "en" => &models::PARAKEET_ENGLISH,
         Task::Transcribe if lang.parakeet => &models::PARAKEET,
         _ => &models::WHISPER,
     }
@@ -31,7 +34,8 @@ impl Recognizer {
         // Leave cores for the video player.
         m.num_threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4)) as i32;
         m.provider = Some("cpu".into());
-        if std::ptr::eq(model_for(lang, &task), &models::PARAKEET) {
+        let model = model_for(lang, &task).name;
+        if model != models::WHISPER.name {
             m.transducer.encoder = file("encoder.int8.onnx");
             m.transducer.decoder = file("decoder.int8.onnx");
             m.transducer.joiner = file("joiner.int8.onnx");
@@ -53,11 +57,32 @@ impl Recognizer {
             m.tokens = file("small-tokens.txt");
         }
         let inner = OfflineRecognizer::create(&c).ok_or_else(|| anyhow!("the speech model could not be loaded"))?;
-        Ok(Recognizer { inner })
+        Ok(Recognizer {
+            inner,
+            flaky: model == models::PARAKEET.name,
+        })
     }
 
     /// Words in `samples` (16 kHz mono) with their start times in seconds.
     pub fn words(&self, samples: &[f32]) -> Vec<(f64, String)> {
+        let words = self.pass(samples);
+        if !self.flaky || !words.is_empty() {
+            return words;
+        }
+        // Slightly different input often gets through: silence around it, or
+        // only the latest part.
+        let pad = vec![0.0; 8_000];
+        for skip in [0, samples.len() / 2] {
+            let words = self.pass(&[&pad, &samples[skip..], &pad].concat());
+            if !words.is_empty() {
+                let shift = skip as f64 / 16_000.0 - 0.5;
+                return words.into_iter().map(|(t, w)| ((t + shift).max(0.0), w)).collect();
+            }
+        }
+        words
+    }
+
+    fn pass(&self, samples: &[f32]) -> Vec<(f64, String)> {
         let stream = self.inner.create_stream();
         // Fast talkers exceed Whisper's default budget; other models ignore this.
         stream.set_option("max_tokens_per_second", "14");
